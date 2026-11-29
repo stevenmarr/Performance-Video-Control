@@ -20,7 +20,7 @@ function atemView() {
     topology: { mixEffects: 2, DVEs: 2 },
     mes: [
       { style: 'MIX', nextStyle: 'MIX', mixRate: 30, wipe: 2, handle: 0 },
-      { style: 'DIP', nextStyle: 'DIP', mixRate: 12, wipe: 5, handle: 0 },
+      { style: 'DIP', nextStyle: 'DIP', mixRate: 30, dipRate: 12, wipe: 5, handle: 0 },
     ],
   };
 }
@@ -101,9 +101,9 @@ test('ATEM + XL rate encoder targets the M/E the page is following, including M/
   const { dir, svc, sent, device } = rig({ me: 2, mes: [2] });
   try {
     const face = svc.faceFor(device);
-    assert.match(face.dials[3].readout, /12f/);
+    assert.match(face.dials[3].readout, /DIP 12f/);
     await svc._turn(device.id, 3, 1, 'rotate');
-    const hits = cmd(sent, 'mixRate');
+    const hits = cmd(sent, 'transitionRate');
     assert.equal(hits.length, 1);
     assert.deepEqual(hits[0].body, { rate: 13, me: 2 });
   } finally {

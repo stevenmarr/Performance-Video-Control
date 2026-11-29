@@ -11,7 +11,7 @@ Companion connection types: **1098**. Implemented: **243**. Partial: **0**. Not 
 | Analog Way Aquilon RS6 (`rs6`) | implemented | 3 | 3 | 3 | official | https://www.analogway.com/americas/products/aquilon-rs6/ |
 | Barco Event Master (`e2`) | implemented | 3 | 4 | 3 | official | https://www.barco.com/en/support |
 | PixelHue (`pixelhue`) | implemented | 3 | 4 | 3 | official | https://www.pixelhue.com/ |
-| Blackmagic ATEM (`atem`) | implemented | 32 | 5 | 4 | official | https://www.blackmagicdesign.com/developer |
+| Blackmagic ATEM (`atem`) | implemented | 45 | 13 | 6 | official | https://www.blackmagicdesign.com/developer |
 | Panasonic PTZ (`ptz`) | implemented | 112 | 6 | 3 | official | https://eww.pass.panasonic.co.jp/pro-av/support/content/guide/DEF/AW-UE150/HD/HD_OperationManual_English.pdf |
 | AV Stumpfl Pixera (`pixera`) | implemented | 8 | 4 | 3 | official | https://help.pixera.one/api/ |
 | Millumin (`millumin`) | implemented | 13 | 3 | 2 | official | https://www.millumin.com/documentation/ |
