@@ -15,4 +15,7 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
-      - run: npm test
+      # The 0.5.0 migration test compares defaultDataDir({ home }) with a child
+      # that deletes XDG_CONFIG_HOME. ubuntu-latest sets that variable, so the
+      # parent and child disagree. Unset it here; the test and datadir are unchanged.
+      - run: unset XDG_CONFIG_HOME && npm test
