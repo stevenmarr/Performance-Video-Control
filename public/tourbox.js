@@ -268,7 +268,16 @@
   const en = $('#tbxEnabled');
   if (en) en.addEventListener('change', () => { if (!busy) post({ enabled: en.checked }); });
   const learn = $('#tbxLearn');
-  if (learn) learn.addEventListener('change', () => { if (!busy) post({ learn: learn.checked }); });
+  if (learn) learn.addEventListener('change', () => {
+    if (busy) return;
+    if (learn.checked && lastSt && lastSt.live) {
+      if (!window.confirm('The selected camera is LIVE. Learn mode does not move it. Turn Learn on?')) {
+        learn.checked = false;
+        return;
+      }
+    }
+    post({ learn: learn.checked });
+  });
   const claim = $('#tbxClaim');
   if (claim) claim.addEventListener('click', () => {
     const sel = $('#tbxPort');

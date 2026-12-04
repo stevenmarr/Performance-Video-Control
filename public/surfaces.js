@@ -26,18 +26,17 @@
     const target = panes[kind];
     if (!target || target.dataset.moved) return;
     if (kind === 'tourbox') {
-      // The TourBox card (tourbox.js) is built into CAMERA CONTROL; the SURFACES sub-tab hosts the same card.
+      // Status card stays on CAMERA CONTROL (#tbxPanel). The picture editor is already in this pane.
       const card = document.querySelector('#tbxPanel');
-      if (!card) return;
-      target.innerHTML = '';
-      target.append(card);
-    } else {
-      const old = document.querySelector(OLD[kind] || '#none');
-      if (!old) return;
-      target.innerHTML = '';
-      target.append(...old.childNodes);
-      old.hidden = true;
+      if (card) card.dataset.tourboxHome = 'camera';
+      if (target) target.dataset.moved = '1';
+      return;
     }
+    const old = document.querySelector(OLD[kind] || '#none');
+    if (!old) return;
+    target.innerHTML = '';
+    target.append(...old.childNodes);
+    old.hidden = true;
     target.dataset.moved = '1';
   }
 
