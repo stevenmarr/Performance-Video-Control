@@ -424,6 +424,10 @@
         <button type="button" class="btn mini ghost" id="tbxRelease">RELEASE</button>
         <label class="chk"><input type="checkbox" id="tbxLearn"> Learn mode (does not fire the show)</label>
       </div>
+      <label class="chk" for="tbxLineupUrl" style="display:block;margin-top:8px">Scopes lineup address
+        <input id="tbxLineupUrl" type="text" spellcheck="false" autocomplete="off" placeholder="http://127.0.0.1:8092" aria-label="Scopes lineup address" style="min-width:18em">
+      </label>
+      <p class="note small">Lineup Next, Back, and Skip (TourBox map, and the Stream Deck + XL LINEUP page) call this Scopes app. The default is this computer. If Control Center is on the Pi, 127.0.0.1 is the Pi — type the Mac address instead. These buttons do not move a camera and do not copy scene files.</p>
       <div class="section-title" style="margin-top:10px">EVENT LOG <small>every control, for a bench check. The picture map lives on SURFACES → TOURBOX.</small></div>
       <pre class="note small" id="tbxLog" style="max-height:9em;overflow:auto"></pre>
     </div>

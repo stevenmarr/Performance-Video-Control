@@ -175,6 +175,8 @@
     lastSt = st;
     set('#tbxEnabled', 'checked', !!st.enabled);
     set('#tbxLearn', 'checked', !!st.learn);
+    const url = $('#tbxLineupUrl');
+    if (url && document.activeElement !== url) url.value = st.lineupUrl || 'http://127.0.0.1:8092';
     const live = $('#tbxLive');
     if (live) { live.hidden = !st.live; live.textContent = st.live ? 'LIVE' : ''; }
     const bits = [];
@@ -278,6 +280,8 @@
     }
     post({ learn: learn.checked });
   });
+  const lineupUrl = $('#tbxLineupUrl');
+  if (lineupUrl) lineupUrl.addEventListener('change', () => { if (!busy) post({ lineupUrl: lineupUrl.value }); });
   const claim = $('#tbxClaim');
   if (claim) claim.addEventListener('click', () => {
     const sel = $('#tbxPort');
