@@ -19,6 +19,7 @@ const { hostRole, ingestAllowed, isNdiId, cleanNdiName, cleanField } = require('
 const ws = require('./ws');
 const Cameras = require('./cameras');
 const CameraHttp = require('./camera-http');
+const { createLineup } = require('./lineup-http');
 
 // Panasonic factory default login; every camera's own login is a setting (scopes.json in the data folder)
 const CAMERA_DEFAULTS = { stream: 1, path: '', port: 554, user: 'admin', password: '12345' };
@@ -28,7 +29,7 @@ function readJson(f, def) { try { return JSON.parse(fs.readFileSync(f, 'utf8'));
 
 function attachScopes(server, { dataDir, appDir = path.join(__dirname, '..'), mock = false, log = () => {}, testDir, tls = null, decklinkList = null } = {}) {
   const file = dataDir ? path.join(dataDir, 'scopes.json') : null;
-  const cfg = { testDir: '', custom: '', customUser: '', customPassword: '', controlCenterUrl: '', cameras: {}, ...(file ? readJson(file, {}) : {}) };
+  const cfg = { testDir: '', custom: '', customUser: '', customPassword: '', controlCenterUrl: '', controlCenterKey: '', lineupKey: '', lineupLan: false, cameras: {}, ...(file ? readJson(file, {}) : {}) };
   const save = () => { if (!file) return; const tmp = `${file}.tmp`; fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2)); fs.renameSync(tmp, file); };
   const builtinDir = path.join(appDir, 'test', 'fixtures', 'scopes'); // small committed clips (bars, ramps, moving)
   const defaultTestDir = testDir || process.env.SCOPES_SCOPES_TEST_DIR || process.env.RS6_SCOPES_TEST_DIR || path.join(appDir, '..', '..', '..', 'scopes-test');
@@ -145,6 +146,9 @@ function attachScopes(server, { dataDir, appDir = path.join(__dirname, '..'), mo
   }
   const publicSettings = () => ({ testDir: testFolder(), custom: cfg.custom.replace(/\/\/[^@/]*@/, '//***@'), customUser: cfg.customUser, customHasPassword: !!cfg.customPassword,
     controlCenterUrl: cfg.controlCenterUrl || '',
+    controlCenterHasKey: !!cfg.controlCenterKey,
+    lineupLan: !!cfg.lineupLan,
+    lineupHasKey: !!cfg.lineupKey,
     models: Cameras.modelChoices(),
     cameraDefaults: { stream: Cameras.CAMERA_DEFAULTS.stream, port: Cameras.CAMERA_DEFAULTS.port, user: Cameras.CAMERA_DEFAULTS.user, path: Cameras.UE150_PATH('<n>') },
     cameras: Object.fromEntries(Cameras.list(cfg).map((c) => [c.id, Cameras.publicOne(c, camUrl(c))])) });
@@ -154,6 +158,11 @@ function attachScopes(server, { dataDir, appDir = path.join(__dirname, '..'), mo
     if (typeof b.customUser === 'string') cfg.customUser = b.customUser;
     if (typeof b.customPassword === 'string') cfg.customPassword = b.customPassword;
     if (typeof b.controlCenterUrl === 'string') cfg.controlCenterUrl = b.controlCenterUrl.trim().slice(0, 300);
+    if (typeof b.controlCenterKey === 'string' && b.controlCenterKey !== '') cfg.controlCenterKey = b.controlCenterKey.slice(0, 200);
+    if (b.controlCenterKey === '') cfg.controlCenterKey = '';
+    if (typeof b.lineupKey === 'string' && b.lineupKey !== '') cfg.lineupKey = b.lineupKey.slice(0, 200);
+    if (b.lineupKey === '') cfg.lineupKey = '';
+    if (typeof b.lineupLan === 'boolean') cfg.lineupLan = b.lineupLan;
     if (Array.isArray(b.removeCameras)) for (const id of b.removeCameras) Cameras.remove(cfg, id);
     if (b.cameras && typeof b.cameras === 'object') for (const [id, v] of Object.entries(b.cameras)) {
       if (v == null) { Cameras.remove(cfg, id); continue; }
@@ -168,9 +177,14 @@ function attachScopes(server, { dataDir, appDir = path.join(__dirname, '..'), mo
     return publicSettings();
   }
 
+  const lineup = createLineup({ cfg, save, dataDir: dataDir || path.join(appDir, 'mock-data'), log });
   const sendJson = (res, status, obj) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
   function handle(req, res) {
     const url = new URL(req.url, 'http://x'); if (!url.pathname.startsWith('/api/scopes/')) return false;
+    if (url.pathname.startsWith('/api/scopes/lineup')) {
+      lineup.handle(req, res, url).catch((e) => sendJson(res, e.status || 500, { error: e.message || 'Lineup error' }));
+      return true;
+    }
     const done = (fn) => { try { const v = fn(); sendJson(res, 200, v); } catch (e) { sendJson(res, e.status || 400, { error: e.message }); } };
     if (req.method === 'GET' && url.pathname === '/api/scopes/sources') {
       deck.refresh().then(() => sendJson(res, 200, { sources: sources(), settings: publicSettings(), mock, ndi: ndiStatus(), decklinkError: deck.error() })).catch((e) => sendJson(res, 500, { error: e.message }));

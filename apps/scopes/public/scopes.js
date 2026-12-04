@@ -25,6 +25,7 @@
     view: Number(Q.get('view') || LS('view') || 0), gain: Number(LS('gain') || 1), vgain: Number(LS('vgain') || 1), zebra: Number(LS('zebra') || 95),
     fc: LS('fc') || 'arri', guides: new Set((LS('guides') || 'action,title,cross').split(',').filter(Boolean)),
     playing: true, solo: null, cfg: null, active: '', sources: [],
+    filter: 0, xform: 0, vLo: -0.1, vHi: 1.1, wfmGain: 1, matrixMode: 'auto',
   };
   const stats = { drawn: 0, decoded: 0, skipped: 0, bytes: 0, resets: 0, decodeMs: [], drawMs: [], uploadMs: [], latMs: [], winStart: performance.now(), fps: 0, kbps: 0, offset: 0, rtt: Infinity, lastLat: null };
   const push = (a, v, n = 60) => { a.push(v); if (a.length > n) a.shift(); };
@@ -67,9 +68,11 @@
   function drawOverlay() {
     overlayDirty = false; octx.clearRect(0, 0, ov.width, ov.height);
     const dpr = window.devicePixelRatio || 1; const full = G ? G.effFull : false;
-    for (const k of ['wfm', 'parade', 'vec', 'ltng']) if (rects[k]) M.drawGraticule(octx, k, rects[k], { full, dpr, vgain: st.vgain });
+    const extra = window.__scopesGrat || {};
+    for (const k of ['wfm', 'parade', 'vec', 'ltng']) if (rects[k]) M.drawGraticule(octx, k, rects[k], { full, dpr, vgain: st.vgain, skin: extra.skin !== false, iq: !!extra.iq, bars: extra.bars || 'both', vLo: extra.vLo, vHi: extra.vHi, barsFixed: !!extra.barsFixed });
     if (rects.pic && st.view === 1) { /* the key is the HTML strip on the left of the frame */ }
     if (rects.pic) drawGuides(octx, rects.pic, dpr);
+    if (window.__scopesDrawExtra) window.__scopesDrawExtra(octx, rects, dpr);
   }
   function drawGuides(ctx, r, dpr) {
     if (!st.guides.size) return;
@@ -110,8 +113,10 @@
   function applyOpts() {
     if (!G) return;
     const full = st.range === 'full' ? true : st.range === 'legal' ? false : !!(st.cfg && st.cfg.fullRange);
-    const mx = st.cfg && st.cfg.colour && [5, 6].includes(st.cfg.colour.matrix) ? 1 : 0;
-    G.set({ full, gain: st.gain, vgain: st.vgain, view: st.view, zebra: st.zebra, matrix: mx, fc: st.fc || 'arri' });
+    const mxPick = st.matrixMode || 'auto';
+    let mx = st.cfg && st.cfg.colour && [5, 6].includes(st.cfg.colour.matrix) ? 1 : 0;
+    if (mxPick === '601') mx = 1; else if (mxPick === '709') mx = 0; else if (mxPick === '2020') mx = 2;
+    G.set({ full, gain: st.gain, vgain: st.vgain, view: st.view, zebra: st.zebra, matrix: mx, fc: st.fc || 'arri', filter: st.filter ? 1 : 0, xform: st.xform ? 1 : 0, vLo: st.vLo, vHi: st.vHi, wfmGain: st.wfmGain || 1 });
     dirty = true; overlayDirty = true;
   }
   function syncUi() {
@@ -241,6 +246,7 @@
         else if (m.type === 'format') onFormat(m);
         else if (m.type === 'status') onStatus(s, m);
         else if (m.type === 'pong') onPong(m);
+        else if (window.__scopesOnText) window.__scopesOnText(m);
         return;
       }
       onAu(s, ev.data);
@@ -443,6 +449,9 @@
   $('#btnSettings').addEventListener('click', async () => {
     const r = await loadSources(); const set = r.settings; const cams = set.cameras || {}; modelChoices = Array.isArray(set.models) ? set.models : modelChoices;
     $('#ccUrl').value = set.controlCenterUrl || '';
+    const ccKey = $('#ccKey'); if (ccKey) ccKey.value = '';
+    const luKey = $('#luKey'); if (luKey) luKey.value = '';
+    const luLan = $('#luLan'); if (luLan) luLan.checked = !!set.lineupLan;
     $('#camTbl tbody').innerHTML = Object.entries(cams).map(([id, c]) => camRow(id, c)).join('') || '<tr class="hint-row"><td colspan="10" class="hint">No cameras yet. Add one, or import from Control Center.</td></tr>';
     $('#testDir').value = set.testDir || ''; $('#custom').value = set.custom || ''; $('#customUser').value = set.customUser || ''; $('#customPassword').value = '';
     $('#dlg').showModal();
@@ -475,6 +484,9 @@
     }
     const removeCameras = Object.keys(prev).filter((id) => !seen.has(id));
     const body = { cameras, removeCameras, testDir: $('#testDir').value, customUser: $('#customUser').value, controlCenterUrl: $('#ccUrl').value.trim() };
+    if ($('#ccKey') && $('#ccKey').value) body.controlCenterKey = $('#ccKey').value;
+    if ($('#luKey') && $('#luKey').value) body.lineupKey = $('#luKey').value;
+    if ($('#luLan')) body.lineupLan = $('#luLan').checked;
     const cu = $('#custom').value; if (!cu.includes('***@')) body.custom = cu;
     if ($('#customPassword').value) body.customPassword = $('#customPassword').value;
     const r = await fetch('/api/scopes/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((x) => x.json());
@@ -506,7 +518,73 @@
       }
       return out;
     },
-    start, stop, loadSources,
+    start, stop, loadSources, applyOpts, layout,
+  };
+
+  window.__scopesHost = {
+    get() {
+      const chip = $('#pathChip'); const no = $('#noSig');
+      return {
+        range: st.range, vgain: st.vgain, gain: st.gain, view: st.view, src: st.src,
+        matrix: st.matrixMode || 'auto', filter: st.filter, xform: !!st.xform,
+        full: G ? !!G.effFull : st.range === 'full',
+        noSignal: !!(no && !no.hidden),
+        preview: !(chip && chip.classList.contains('clean')),
+      };
+    },
+    snapshot() {
+      return {
+        range: st.range, vgain: st.vgain, gain: st.gain, view: st.view, show: [...st.show],
+        filter: st.filter || 0, xform: st.xform || 0, vLo: st.vLo, vHi: st.vHi, wfmGain: st.wfmGain || 1,
+        matrixMode: st.matrixMode || 'auto', src: st.src,
+        dock: scopeDock ? scopeDock.layout() : null,
+        grat: window.__scopesGrat || null,
+      };
+    },
+    apply(p) {
+      if (!p) return;
+      if (p.range) st.range = p.range;
+      if (p.vgain != null) st.vgain = Number(p.vgain);
+      if (p.gain != null) st.gain = Number(p.gain);
+      if (p.view != null) st.view = Number(p.view);
+      if (p.filter != null) st.filter = p.filter ? 1 : 0;
+      if (p.xform != null) st.xform = p.xform ? 1 : 0;
+      if (p.vLo != null) st.vLo = Number(p.vLo);
+      if (p.vHi != null) st.vHi = Number(p.vHi);
+      if (p.wfmGain != null) st.wfmGain = Number(p.wfmGain);
+      if (p.matrixMode) st.matrixMode = p.matrixMode;
+      if (p.src) { st.src = p.src; const sel = $('#src'); if (sel && [...sel.options].some((o) => o.value === st.src)) sel.value = st.src; }
+      const vg = $('#vgain'); if (vg) {
+        if (![...vg.options].some((o) => o.value === String(st.vgain))) {
+          const opt = document.createElement('option'); opt.value = String(st.vgain); opt.textContent = `×${st.vgain}`; vg.appendChild(opt);
+        }
+        vg.value = String(st.vgain);
+      }
+      if ($('#range')) $('#range').value = st.range;
+      syncUi(); applyOpts();
+    },
+    restore(snap) {
+      if (!snap) return;
+      this.apply(snap);
+      window.__scopesGrat = snap.grat || {};
+      if (scopeDock && snap.dock) {
+        scopeDock.hold(true);
+        scopeDock.replace(snap.dock);
+        scopeDock.hold(false);
+      }
+      LS('vgain', st.vgain); LS('range', st.range); LS('gain', st.gain); LS('view', st.view);
+      overlayDirty = true;
+    },
+    dock() { return scopeDock; },
+    sample(box) {
+      if (!G || !box) return null;
+      const an = G.readAnalysis();
+      if (!an || !window.LineupMath) return null;
+      const matrix = st.matrixMode && st.matrixMode !== 'auto' ? st.matrixMode : '709';
+      return window.LineupMath.summarizeAnalysis(an, box, { full: !!G.effFull, matrix });
+    },
+    canvas: () => glCanvas,
+    redraw() { overlayDirty = true; dirty = true; applyOpts(); },
   };
 
   if (window.CCDOCK && $('#panels') && $('#scopeDock')) {

@@ -101,10 +101,11 @@
     const colsOf = (b) => b.cols;
     const minW = (id, b = bp) => Math.max(1, Math.min(colsOf(b), Math.ceil(((panels.get(id) || {}).minW || 2) * colsOf(b) / 24)));
     const minH = (id) => (panels.get(id) || {}).minH || 4;
+    const startClosed = new Set(o.startClosed || []);
     function defaults(b) {
-      const d = (o.defaults[b.id] || []).filter((it) => panels.has(it.id)).map((it) => ({ id: it.id, x: it.x, y: it.y, w: it.w, h: it.h, c: false, closed: false, f: null }));
+      const d = (o.defaults[b.id] || []).filter((it) => panels.has(it.id)).map((it) => ({ id: it.id, x: it.x, y: it.y, w: it.w, h: it.h, c: false, closed: startClosed.has(it.id), f: null }));
       let bottom = d.reduce((m, it) => Math.max(m, it.y + it.h), 0);
-      for (const id of known()) if (!d.some((it) => it.id === id)) { const w = Math.max(minW(id, b), Math.ceil(b.cols / 2)); d.push({ id, x: 0, y: bottom, w, h: 12, c: false, closed: false, f: null }); bottom += 12; }
+      for (const id of known()) if (!d.some((it) => it.id === id)) { const w = Math.max(minW(id, b), Math.ceil(b.cols / 2)); d.push({ id, x: 0, y: bottom, w, h: 12, c: false, closed: startClosed.has(id), f: null }); bottom += 12; }
       return compact(d);
     }
     // a stored layout made valid for this breakpoint: known panels only, every panel present, sizes in range, no overlap
@@ -119,7 +120,7 @@
     }
     const stored = (b) => normal(dec(P ? P.get(PREF(b.id), null) : null) || defaults(b), b);
     const isDefault = (l, b) => enc(normal(l, b)) === enc(normal(defaults(b), b));
-    function persist() { if (!P) return; P.set(PREF(bp.id), isDefault(layout, bp) ? null : enc(layout)); }
+    function persist() { if (holdPersist || !P) return; P.set(PREF(bp.id), isDefault(layout, bp) ? null : enc(layout)); }
 
     // ---------- render ----------
     function render() {
@@ -153,6 +154,7 @@
     }
     // the LAYOUT menu and the tray of closed panels
     let menuOpen = false;
+    let holdPersist = false;
     const bar = o.bar || null;
     if (bar) {
       bar.classList.add('dk-bar');
@@ -384,6 +386,9 @@
       move: (id, x, y) => commit(arrange(layout, id, { ...boxOf(id), x, y })), resize: (id, w, h) => commit(arrange(layout, id, { ...boxOf(id), w, h })),
       collapse, close, reopen, float, reset, savePreset, loadPreset, renamePreset, deletePreset, presets, enc: () => enc(layout),
       defaults: () => enc(defaults(bp)), breakpoints: BPS.map((b) => ({ ...b })),
+      replace: (items) => { layout = normal(items, bp); render(); persist(); },
+      hold: (on) => { holdPersist = !!on; if (!holdPersist) persist(); },
+      cols: () => (stacked ? 1 : bp.cols),
     };
     return api;
   }

@@ -95,3 +95,5 @@ in System Settings → Privacy & Security.
 `make` on Linux refuses to link Desktop Video. Capture is macOS only.
 
 Scope modes and the INPUT menu: [docs/scopes.md](docs/scopes.md).
+Camera lineup (quick or full, reports, Control Center paint extras): [docs/lineup-wizard.md](docs/lineup-wizard.md).
+Built, waiting for Steven to check.

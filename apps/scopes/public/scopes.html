@@ -101,13 +101,43 @@
   dialog .hint { color: var(--dim); font-size: 12px; }
   body.embed .bar .home { display: none; }
   body:not(.embed) .bar .pop { display: none; }
-  @media (max-width: 760px) { .panels { --cols: 1 !important; } select { max-width: 160px; } }
+  #pathChip { font-size: 11px; letter-spacing: .04em; padding: 2px 6px; border: 1px solid #6a5a20; color: #ffd98a; border-radius: 6px; }
+  #pathChip.clean { border-color: #1f6b3a; color: #b6f0c8; }
+  #sigStrip { color: var(--dim); font-size: 11px; }
+  #sigStrip b { color: var(--txt); }
+  #noSig { position: absolute; inset: 0; z-index: 8; display: flex; align-items: center; justify-content: center; background: rgba(90,0,0,.62); color: #ffb4b4; font: 800 28px/1 ui-monospace, Menlo, monospace; letter-spacing: .14em; }
+  #noSig[hidden] { display: none; }
+  .alarm-ok { color: #3fbf6a; } .alarm-recent { color: #e6c15a; } .alarm-active { color: #ff5d5d; font-weight: 800; }
+  #toast { position: fixed; bottom: 42px; left: 50%; transform: translateX(-50%); background: #1c2027; border: 1px solid #3a3a3a; padding: 8px 12px; border-radius: 8px; z-index: 80; }
+  #toast[hidden] { display: none; }
+  body.lineup-on .stage { margin-right: 380px; }
+  #lineupPanel { position: fixed; top: 48px; right: 0; bottom: 28px; width: 372px; z-index: 25; overflow: auto; background: #161616; border-left: 1px solid var(--line); padding: 10px 12px 16px; }
+  #lineupPanel[hidden] { display: none; }
+  #lineupPanel h2 { margin: 0 0 4px; font-size: 15px; letter-spacing: .04em; }
+  #lineupPanel .strip { color: var(--dim); font-size: 12px; margin-bottom: 8px; }
+  #lineupPanel .stepname { color: #ffd98a; font-weight: 700; letter-spacing: .04em; }
+  #lineupPanel p { margin: 6px 0; }
+  #lineupPanel .guide { background: #101010; border: 1px dashed #3a3a3a; border-radius: 8px; padding: 8px; margin: 8px 0; color: var(--dim); font-size: 12px; }
+  #lineupPanel .guide svg { width: 100%; height: 72px; display: block; }
+  #lineupPanel label.tick { display: flex; gap: 8px; align-items: flex-start; margin: 4px 0; }
+  #lineupPanel .measure { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; border-top: 1px solid #2a2a2a; font-variant-numeric: tabular-nums; }
+  #lineupPanel .pass { color: var(--ok); } #lineupPanel .fail { color: var(--bad); } #lineupPanel .cant { color: var(--dim); }
+  #lineupPanel .rowbtns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  #btnLineup, #lineupPanel button, #lineupStart button, #lineupConfirm button { min-height: 44px; }
+  #lineupPanel .warn { color: #ffd98a; }
+  #lineupPanel input[type="number"], #lineupPanel input[type="text"] { width: 100%; }
+  #lineupStart label { display: block; margin: 8px 0; }
+  .lu-box { position: absolute; border: 1px solid #ffd98a; background: rgba(255, 217, 138, .12); pointer-events: auto; }
+
 </style>
 </head>
 <body>
 <div class="bar" role="toolbar" aria-label="Scope controls">
   <span class="lbl">INPUT</span><select id="src" aria-label="Video input"></select>
   <b id="fmt" style="color:#ffd98a;letter-spacing:.04em;font-weight:650">—</b>
+  <span id="pathChip" title="The picture is an H.264 preview until a CLEAN packet arrives. This is not 10-bit.">H.264 preview</span>
+  <span id="sigStrip" title="Input, size, rate, scan, connection, matrix, range, drops."></span>
+  <span id="gamutLights" title="Gamut lights. On the H.264 preview path these are approximate."></span>
   <button id="btnPlay" aria-pressed="true" title="Start / stop the stream">LIVE</button>
   <span class="lbl">SCOPES</span>
   <span class="grp" id="showGrp">
@@ -116,6 +146,7 @@
   <span class="lbl">DECODE</span>
   <select id="mode" aria-label="Decode path"><option value="auto">AUTO</option><option value="webcodecs">WEBCODECS</option><option value="mse">MSE (RGB)</option><option value="jpeg">JPEG SNAPSHOT</option></select>
   <button id="btnSettings" title="Camera streams, test video, custom input" style="margin-left:auto">⚙ INPUTS</button>
+  <button type="button" id="btnLineup" title="Start a camera lineup">LINEUP</button>
   <a class="pop" href="/scopes.html" target="_blank" rel="noopener" title="Open Scopes in their own window" style="color:var(--dim);text-decoration:none">⤢ WINDOW</a>
   <span id="scopeDock"></span>
   <button type="button" id="btnNdi" title="The INPUT list is every Desktop Video device this Mac can see. Picking one starts capture.">DESKTOP VIDEO</button>
@@ -128,6 +159,7 @@
     <canvas class="gl" id="gl"></canvas><canvas class="ov" id="ov"></canvas>
     <div class="msg" id="msg" hidden></div>
     <div class="note" id="note" hidden></div>
+    <div id="noSig" hidden>NO SIGNAL</div>
   </div>
   <div class="panels" id="panels">
     <div class="pnl" data-k="pic" aria-label="Picture">
@@ -151,7 +183,7 @@
     <div class="pnl" data-k="parade" aria-label="RGB parade"></div>
     <div class="pnl" data-k="vec" aria-label="Vectorscope">
       <div class="scope-tools" aria-label="Vectorscope">
-        <span class="lbl">GAIN</span><select id="vgain" aria-label="Vectorscope and Diamond gain"><option value="1">×1</option><option value="2">×2</option><option value="5">×5</option></select>
+        <span class="lbl">GAIN</span><select id="vgain" aria-label="Vectorscope and Diamond gain"><option value="1">×1</option><option value="1.875">×1.875</option><option value="2">×2</option><option value="5">×5</option><option value="10">×10</option></select>
       </div>
     </div>
     <div class="pnl" data-k="ltng" aria-label="Lightning"></div>
@@ -163,7 +195,10 @@
   <form method="dialog" id="dlgForm">
     <h3 style="margin:0 0 8px">SCOPE INPUTS</h3>
     <p class="hint">Add a camera here (name, host, stream, path, ports, login). The factory login is admin / 12345 until you change it. Passwords stay on this Mac and are never shown again. Import copies name, host, port and camera type from a Control Center URL. It does not copy passwords.</p>
-    <p><label>Control Center URL (optional, import only)<br><input id="ccUrl" placeholder="http://127.0.0.1:8080" autocomplete="off" spellcheck="false"></label></p>
+    <p><label>Control Center URL<br><input id="ccUrl" placeholder="http://127.0.0.1:8080" autocomplete="off" spellcheck="false"></label></p>
+    <p><label>Control Center key, only if that app asks for one. Leave blank to keep the saved key. Example in the docs is CHANGE_ME. The key is not shown again.<br><input id="ccKey" type="password" autocomplete="new-password" placeholder="unchanged"></label></p>
+    <p><label>Lineup Next / Back key, used only if you allow those buttons from another machine. Docs use CHANGE_ME.<br><input id="luKey" type="password" autocomplete="new-password" placeholder="unchanged"></label></p>
+    <p><label class="tick"><input id="luLan" type="checkbox"> Allow lineup Next, Back and Skip from another machine on the network. Off means this Mac only.</label></p>
     <p style="display:flex;gap:8px"><button type="button" id="camImport">IMPORT CAMERAS</button><button type="button" id="camAdd">ADD CAMERA</button></p>
     <table id="camTbl"><thead><tr><th>NAME</th><th>HOST</th><th>TYPE</th><th>STREAM</th><th>PATH</th><th>RTSP</th><th>HTTP</th><th>USER</th><th>PASSWORD</th><th></th></tr></thead><tbody></tbody></table>
     <p><label>Test video folder<br><input id="testDir" placeholder="folder with .h264 / .mp4 files"></label></p>
@@ -172,12 +207,15 @@
     <p style="display:flex;gap:8px;justify-content:flex-end"><button value="cancel" formnovalidate>CANCEL</button><button id="dlgSave" value="save">SAVE</button></p>
   </form>
 </dialog>
+<div id="toast" hidden></div>
 <script src="prefs.js"></script>
 <script src="dock.js"></script>
 <script src="scopes-gl.js"></script>
 <script src="scopes-mse.js"></script>
 <script src="scopes-sources.js"></script>
 <script src="scopes.js"></script>
+<script src="lineup-math.js"></script>
+<script src="lineup.js"></script>
 <script>
 (function () {
   const b = document.getElementById('btnNdi'); const p = document.getElementById('ndiHelp');

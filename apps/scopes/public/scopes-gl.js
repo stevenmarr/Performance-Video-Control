@@ -89,32 +89,66 @@
   const VS_POINTS = `#version 300 es
   precision highp float; precision highp int;
   uniform sampler2D u_an; uniform ivec2 u_anSize; uniform int u_mode, u_matrix; uniform float u_full, u_vgain;
+  uniform int u_lineOnly, u_line, u_lqv, u_split, u_xform, u_filter;
+  uniform float u_wfmGain, u_mag, u_magOfs, u_vLo, u_vHi, u_lqvLo, u_lqvHi, u_vecX, u_vecY;
   void main(){
     int n = u_anSize.x * u_anSize.y; int id = gl_VertexID; int ch = 0; int side = 0;
     // Lightning draws each sample twice: side 0 is B-Y (left half), side 1 is R-Y (right half)
     if (u_mode == 3) { side = id / n; id -= side * n; }
-    ivec2 p = ivec2(id % u_anSize.x, id / u_anSize.x);
+    ivec2 p0 = ivec2(id % u_anSize.x, id / u_anSize.x);
+    // Line select is off unless u_lineOnly is 1. Default 0 keeps every sample (same trace as before).
+    if (u_lineOnly == 1 && p0.y != u_line) { gl_Position = vec4(2.0, 2.0, 0.0, 1.0); gl_PointSize = 1.0; return; }
+    ivec2 p = p0;
     // parade: each channel is drawn into a third of the width, so it samples every third column (same cost as WFM)
     if (u_mode == 1) { int cw = u_anSize.x / 3; int nc = cw * u_anSize.y; ch = id / nc; id -= ch * nc; p = ivec2((id % cw) * 3 + 1, id / cw); }
-    vec3 c = texelFetch(u_an, p, 0).rgb * 255.0;
+    vec3 c = texelFetch(u_an, p, 0).rgb;
+    if (u_filter == 1 && (u_mode == 0 || u_mode == 1)) {
+      float acc = 0.0; float w = 0.0;
+      for (int k = -2; k <= 2; k++) {
+        ivec2 q = ivec2(clamp(p.x + k, 0, u_anSize.x - 1), p.y);
+        acc += texelFetch(u_an, q, 0).r; w += 1.0;
+      }
+      c.r = acc / w;
+    }
+    c *= 255.0;
     float Y = u_full > 0.5 ? c.r / 255.0 : (c.r - 16.0) / 219.0;
     float Pb = u_full > 0.5 ? (c.g - 128.0) / 255.0 : (c.g - 128.0) / 224.0;
     float Pr = u_full > 0.5 ? (c.b - 128.0) / 255.0 : (c.b - 128.0) / 224.0;
     float x; float v;
-    if (u_mode == 2) { gl_Position = vec4(Pb * ${VEC_SCALE.toFixed(6)} * u_vgain, Pr * ${VEC_SCALE.toFixed(6)} * u_vgain, 0.0, 1.0); gl_PointSize = 1.0; return; }
+    if (u_mode == 2) {
+      if (u_lqv == 1 && (Y < u_lqvLo || Y > u_lqvHi)) { gl_Position = vec4(2.0, 2.0, 0.0, 1.0); gl_PointSize = 1.0; return; }
+      gl_Position = vec4(Pb * ${VEC_SCALE.toFixed(6)} * u_vgain + u_vecX, Pr * ${VEC_SCALE.toFixed(6)} * u_vgain + u_vecY, 0.0, 1.0); gl_PointSize = 1.0; return;
+    }
     if (u_mode == 3) {
       vec3 rgb = u_matrix == 1
         ? vec3(Y + 1.402 * Pr, Y - 0.344136 * Pb - 0.714136 * Pr, Y + 1.772 * Pb)
+        : u_matrix == 2
+        ? vec3(Y + 1.4746 * Pr, Y - 0.16455 * Pb - 0.57135 * Pr, Y + 1.8814 * Pb)
         : vec3(Y + 1.5748 * Pr, Y - 0.1873 * Pb - 0.4681 * Pr, Y + 1.8556 * Pb);
       float x = side == 0 ? (rgb.b - rgb.g) : (rgb.r - rgb.g);
       float y = side == 0 ? (rgb.b + rgb.g) * 0.5 : -(rgb.r + rgb.g) * 0.5;
+      if (u_split == 1) y = side == 0 ? y * 0.5 + 0.48 : y * 0.5 - 0.48;
       gl_Position = vec4(x * 0.92, y * 0.92, 0.0, 1.0);
       gl_PointSize = 1.0; return;
     }
-    if (u_mode == 1) { vec3 rgb = vec3(Y + 1.5748 * Pr, Y - 0.1873 * Pb - 0.4681 * Pr, Y + 1.8556 * Pb); v = ch == 0 ? rgb.r : ch == 1 ? rgb.g : rgb.b; x = (float(ch) + (float(p.x) + 0.5) / float(u_anSize.x)) / 3.0; }
+    if (u_mode == 1) {
+      vec3 rgb = u_matrix == 1
+        ? vec3(Y + 1.402 * Pr, Y - 0.344136 * Pb - 0.714136 * Pr, Y + 1.772 * Pb)
+        : u_matrix == 2
+        ? vec3(Y + 1.4746 * Pr, Y - 0.16455 * Pb - 0.57135 * Pr, Y + 1.8814 * Pb)
+        : vec3(Y + 1.5748 * Pr, Y - 0.1873 * Pb - 0.4681 * Pr, Y + 1.8556 * Pb);
+      v = ch == 0 ? rgb.r : ch == 1 ? rgb.g : rgb.b; x = (float(ch) + (float(p.x) + 0.5) / float(u_anSize.x)) / 3.0;
+    }
     else { v = Y; x = (float(p.x) + 0.5) / float(u_anSize.x); }
     float y = (v - ${WFM_LO.toFixed(3)}) / (${(WFM_HI - WFM_LO).toFixed(3)});
     gl_Position = vec4(x * 2.0 - 1.0, y * 2.0 - 1.0, 0.0, 1.0); gl_PointSize = 1.0;
+    // Extra gain / mag / vertical window. Off (u_xform == 0) leaves the line above untouched.
+    if (u_xform == 1) {
+      float vv = 0.5 + (v - 0.5) * u_wfmGain;
+      float y2 = (vv - u_vLo) / max(u_vHi - u_vLo, 0.0001);
+      float x2 = (x - u_magOfs) * u_mag;
+      gl_Position = vec4(x2 * 2.0 - 1.0, y2 * 2.0 - 1.0, 0.0, 1.0);
+    }
   }`;
   const FS_ONE = `#version 300 es
   precision mediump float; out vec4 o; void main(){ o = vec4(1.0); }`;
@@ -131,8 +165,8 @@
   }`;
   const FS_PICTURE = `#version 300 es
   precision highp float;
-  in vec2 v_uv; uniform sampler2D u_y, u_u, u_v; uniform int u_src, u_view; uniform float u_full, u_zebra, u_time;
-  uniform vec2 u_px; uniform vec4 u_band[6]; uniform vec3 u_bandRgb[6]; uniform int u_matrix, u_fc;
+  in vec2 v_uv; uniform sampler2D u_y, u_u, u_v; uniform int u_src, u_view; uniform float u_full, u_zebra, u_zebra2, u_time, u_to709;
+  uniform vec2 u_px; uniform vec4 u_band[9]; uniform vec3 u_bandRgb[9]; uniform int u_matrix, u_fc;
   out vec4 o;
   void main(){
     vec2 uv = vec2(v_uv.x, 1.0 - v_uv.y);
@@ -142,7 +176,12 @@
       float Yc = texture(u_y, uv).r * 255.0; vec2 C = u_src == 1 ? texture(u_u, uv).rg * 255.0 : vec2(texture(u_u, uv).r, texture(u_v, uv).r) * 255.0;
       ycc = u_full > 0.5 ? vec3(Yc / 255.0, (C - 128.0) / 255.0) : vec3((Yc - 16.0) / 219.0, (C - 128.0) / 224.0);
       if (u_matrix == 1) rgb = vec3(ycc.x + 1.402 * ycc.z, ycc.x - 0.344136 * ycc.y - 0.714136 * ycc.z, ycc.x + 1.772 * ycc.y);
+      else if (u_matrix == 2) rgb = vec3(ycc.x + 1.4746 * ycc.z, ycc.x - 0.16455 * ycc.y - 0.57135 * ycc.z, ycc.x + 1.8814 * ycc.y);
       else rgb = vec3(ycc.x + 1.5748 * ycc.z, ycc.x - 0.1873 * ycc.y - 0.4681 * ycc.z, ycc.x + 1.8556 * ycc.y);
+    }
+    if (u_to709 == 1.0 && u_matrix == 2) {
+      float y709 = dot(rgb, vec3(0.2627, 0.6780, 0.0593));
+      rgb = mix(vec3(y709), rgb, 0.72);
     }
     float pct = ycc.x * 100.0;
     float level = pct;
@@ -154,10 +193,16 @@
     }
     if (u_view == 1) {
       vec3 g = vec3(clamp(ycc.x, 0.0, 1.0) * 0.85);
-      for (int i = 0; i < 6; i++) if (level >= u_band[i].x && level < u_band[i].y) g = u_bandRgb[i];
+      for (int i = 0; i < 9; i++) if (level >= u_band[i].x && level < u_band[i].y) g = u_bandRgb[i];
       o = vec4(g, 1.0); return;
     }
+    if (u_view == 3) {
+      bool bad = rgb.r < -0.05 || rgb.g < -0.05 || rgb.b < -0.05 || rgb.r > 1.05 || rgb.g > 1.05 || rgb.b > 1.05;
+      o = bad ? vec4(1.0, 0.15, 0.55, 1.0) : vec4(clamp(rgb, 0.0, 1.0) * 0.45, 1.0);
+      return;
+    }
     if (u_view == 2 && pct >= u_zebra) { float s = mod((gl_FragCoord.x + gl_FragCoord.y) / 8.0 + u_time * 4.0, 2.0); if (s < 1.0) rgb = vec3(1.0, 1.0, 1.0) * 0.95; else rgb *= 0.35; }
+    if (u_view == 2 && u_zebra2 >= 0.0 && pct >= u_zebra2) { float s2 = mod((gl_FragCoord.x - gl_FragCoord.y) / 6.0 + u_time * 3.0, 2.0); if (s2 < 1.0) rgb = vec3(1.0, 0.82, 0.15); }
     o = vec4(clamp(rgb, 0.0, 1.0), 1.0);
   }`;
 
@@ -242,6 +287,14 @@
       const pp = this.prog.pts; gl.useProgram(pp.p);
       gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, an.tex); gl.uniform1i(pp.u.u_an, 3);
       gl.uniform2i(pp.u.u_anSize, aw, ah); gl.uniform1f(pp.u.u_full, full); gl.uniform1f(pp.u.u_vgain, o.vgain || 1); gl.uniform1i(pp.u.u_matrix, o.matrix | 0);
+      const u1 = (name, v) => { const loc = pp.u[name]; if (loc) gl.uniform1i(loc, v); };
+      const uF = (name, v) => { const loc = pp.u[name]; if (loc) gl.uniform1f(loc, v); };
+      u1('u_lineOnly', o.lineOnly ? 1 : 0); u1('u_line', o.line | 0); u1('u_lqv', o.lqv ? 1 : 0); u1('u_split', o.split ? 1 : 0);
+      u1('u_xform', o.xform ? 1 : 0); u1('u_filter', o.filter ? 1 : 0);
+      uF('u_wfmGain', o.wfmGain > 0 ? o.wfmGain : 1); uF('u_mag', o.mag > 0 ? o.mag : 1); uF('u_magOfs', o.magOfs || 0);
+      uF('u_vLo', o.vLo != null ? o.vLo : -0.1); uF('u_vHi', o.vHi != null ? o.vHi : 1.1);
+      uF('u_lqvLo', o.lqvLo != null ? o.lqvLo : 0); uF('u_lqvHi', o.lqvHi != null ? o.lqvHi : 1);
+      uF('u_vecX', o.vecX || 0); uF('u_vecY', o.vecY || 0);
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.blendEquation(gl.FUNC_ADD); gl.clearColor(0, 0, 0, 0);
       const acc = (name, w, h, mode, count) => { const t = this._target(name, w, h, true); gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb); gl.viewport(0, 0, w, h); gl.clear(gl.COLOR_BUFFER_BIT); gl.uniform1i(pp.u.u_mode, mode); gl.drawArrays(gl.POINTS, 0, count); };
       const scale8 = this.floatOk ? 1 : 255; // RGBA8 fallback saturates at 1 count: brightness is then on/off
@@ -263,9 +316,20 @@
       if (panels.pic) {
         vp(panels.pic); const pc = this.prog.pic; gl.useProgram(pc.p); this._bindSrc(pc);
         gl.uniform1i(pc.u.u_view, o.view | 0); gl.uniform1f(pc.u.u_full, full); gl.uniform1f(pc.u.u_zebra, o.zebra); gl.uniform1f(pc.u.u_time, time); gl.uniform1i(pc.u.u_matrix, o.matrix | 0);
+        if (pc.u.u_zebra2) gl.uniform1f(pc.u.u_zebra2, o.zebra2 != null ? o.zebra2 : -1);
+        if (pc.u.u_to709) gl.uniform1f(pc.u.u_to709, o.to709 ? 1 : 0);
         gl.uniform1i(pc.u.u_fc, o.fc === 'st2084' ? 1 : 0);
-        const bands = falseBands(o.fc);
-        gl.uniform4fv(pc.u.u_band, bands.flatMap((b) => [b.lo, b.hi, 0, 0])); gl.uniform3fv(pc.u.u_bandRgb, bands.flatMap((b) => b.rgb));
+        const bands = falseBands(o.fc === 'custom' ? 'arri' : o.fc);
+        const custom = Array.isArray(o.customBands) ? o.customBands.slice(0, 9) : null;
+        const use = custom && custom.length ? custom.slice().reverse() : bands;
+        const pad4 = new Array(9 * 4).fill(0); const pad3 = new Array(9 * 3).fill(0);
+        for (let i = 0; i < 9; i++) {
+          const b = use[i] || { lo: 1, hi: 0, rgb: [0, 0, 0], min: 1, max: 0 };
+          const lo = b.lo != null ? b.lo : b.min; const hi = b.hi != null ? b.hi : b.max;
+          const rgb = b.rgb || [0, 0, 0];
+          pad4[i * 4] = lo; pad4[i * 4 + 1] = hi; pad3[i * 3] = rgb[0]; pad3[i * 3 + 1] = rgb[1]; pad3[i * 3 + 2] = rgb[2];
+        }
+        gl.uniform4fv(pc.u.u_band, pad4); gl.uniform3fv(pc.u.u_bandRgb, pad3);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       }
       gl.disable(gl.SCISSOR_TEST);
@@ -288,13 +352,18 @@
   }
 
   // 2D graticules for the overlay canvas (ctx in device pixels; r = [x, y, w, h])
-  function drawGraticule(ctx, kind, r, { full = false, dpr = 1, vgain = 1, gem = null } = {}) {
+  function drawGraticule(ctx, kind, r, { full = false, dpr = 1, vgain = 1, gem = null, skin = true, iq = false, bars = 'both', vLo = null, vHi = null, barsFixed = false } = {}) {
     const [x, y, w, h] = r; const f = (px) => Math.round(px * dpr);
     ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
     ctx.font = `${f(10)}px ui-monospace, Menlo, monospace`; ctx.lineWidth = Math.max(1, dpr * 0.75);
     if (kind === 'wfm' || kind === 'parade') {
-      const yOf = (lvl) => y + h - ((lvl - WFM_LO) / (WFM_HI - WFM_LO)) * h;
-      for (let l = 0; l <= 100; l += 10) {
+      const lo = vLo == null ? WFM_LO : vLo;
+      const hi = vHi == null ? WFM_HI : vHi;
+      const yOf = (lvl) => y + h - ((lvl - lo) / (hi - lo)) * h;
+      const marks = [];
+      for (let l = 0; l <= 100; l += 10) if (l / 100 >= lo - 1e-6 && l / 100 <= hi + 1e-6) marks.push(l);
+      if (!marks.length) marks.push(Math.round(lo * 100));
+      for (const l of marks) {
         const yy = Math.round(yOf(l / 100)) + 0.5; ctx.strokeStyle = l === 0 || l === 100 ? 'rgba(255,200,80,0.55)' : 'rgba(255,200,80,0.22)';
         ctx.setLineDash([]); ctx.beginPath(); ctx.moveTo(x, yy); ctx.lineTo(x + w, yy); ctx.stroke();
         ctx.fillStyle = 'rgba(255,210,120,0.8)'; ctx.fillText(String(l), x + f(3), yy - f(2));
@@ -302,6 +371,7 @@
       }
       ctx.setLineDash([f(4), f(4)]); ctx.strokeStyle = 'rgba(255,90,90,0.7)';
       for (const l of [109, -7]) {
+        if (l / 100 < lo || l / 100 > hi) continue;
         const yy = Math.round(yOf(l / 100)) + 0.5; ctx.beginPath(); ctx.moveTo(x, yy); ctx.lineTo(x + w, yy); ctx.stroke();
         ctx.fillStyle = 'rgba(255,120,120,0.85)'; ctx.fillText(String(l), x + f(3), yy - f(2));
       }
@@ -311,18 +381,28 @@
       ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.fillText(kind === 'wfm' ? 'WAVEFORM Y′ %' : 'RGB PARADE %', x + f(26), y + f(12));
       ctx.fillStyle = 'rgba(255,255,255,0.35)'; const rl = full ? 'FULL 0–255' : 'LEGAL 16–235'; ctx.fillText(rl, x + w - ctx.measureText(rl).width - f(4), y + f(12));
     } else if (kind === 'vec') {
-      const cx = x + w / 2; const cy = y + h / 2; const R = Math.min(w, h) / 2; const k = VEC_SCALE * vgain; // Pb/Pr -> fraction of R
+      const cx = x + w / 2; const cy = y + h / 2; const R = Math.min(w, h) / 2; const k = VEC_SCALE * (barsFixed ? 1 : vgain); // Pb/Pr -> fraction of R. Fixed boxes stay at ×1 so a magnified trace can land in them.
       ctx.strokeStyle = 'rgba(255,200,80,0.35)'; ctx.beginPath(); ctx.arc(cx, cy, R * 0.98, 0, Math.PI * 2); ctx.stroke();
       ctx.strokeStyle = 'rgba(255,200,80,0.18)'; ctx.beginPath(); ctx.moveTo(cx - R, cy); ctx.lineTo(cx + R, cy); ctx.moveTo(cx, cy - R); ctx.lineTo(cx, cy + R); ctx.stroke();
-      const a = (SKIN_ANGLE * Math.PI) / 180; ctx.strokeStyle = 'rgba(255,170,120,0.7)'; ctx.setLineDash([f(5), f(3)]); ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(a) * R, cy - Math.sin(a) * R); ctx.stroke(); ctx.setLineDash([]);
-      ctx.fillStyle = 'rgba(255,170,120,0.85)'; ctx.fillText('SKIN', cx + Math.cos(a) * R * 0.92 - f(10), cy - Math.sin(a) * R * 0.92 + f(10));
+      const a = (SKIN_ANGLE * Math.PI) / 180;
+      if (skin !== false) {
+        ctx.strokeStyle = 'rgba(255,170,120,0.7)'; ctx.setLineDash([f(5), f(3)]); ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(a) * R, cy - Math.sin(a) * R); ctx.stroke(); ctx.setLineDash([]);
+        ctx.fillStyle = 'rgba(255,170,120,0.85)'; ctx.fillText(iq ? 'I' : 'SKIN', cx + Math.cos(a) * R * 0.92 - f(10), cy - Math.sin(a) * R * 0.92 + f(10));
+      }
+      if (iq) {
+        const q = a - Math.PI / 2;
+        ctx.strokeStyle = 'rgba(180,190,255,0.55)'; ctx.setLineDash([f(2), f(3)]); ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(q) * R * 0.85, cy - Math.sin(q) * R * 0.85); ctx.stroke(); ctx.setLineDash([]);
+        ctx.fillStyle = 'rgba(180,190,255,0.8)'; ctx.fillText('Q', cx + Math.cos(q) * R * 0.7, cy - Math.sin(q) * R * 0.7);
+      }
       for (const t of targets()) {
+        if (bars === '75' && t.amp !== 0.75) continue;
+        if (bars === '100' && t.amp !== 1) continue;
         const px = cx + t.pb * k * R; const py = cy - t.pr * k * R; const s = f(t.amp === 1 ? 5 : 7);
         ctx.strokeStyle = t.amp === 1 ? 'rgba(255,255,255,0.75)' : 'rgba(255,200,80,0.85)';
         if (t.amp === 1) { ctx.beginPath(); ctx.arc(px, py, s * 0.7, 0, Math.PI * 2); ctx.stroke(); } else ctx.strokeRect(px - s, py - s, 2 * s, 2 * s);
         if (t.amp === 1) { ctx.fillStyle = 'rgba(255,255,255,0.75)'; ctx.fillText(t.name, px + (t.pb >= 0 ? f(8) : -f(22)), py + (t.pr >= 0 ? -f(6) : f(14))); }
       }
-      ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.fillText(`VECTORSCOPE${vgain !== 1 ? ` ×${vgain}` : ''}`, x + f(4), y + f(12));
+      ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.fillText(`VECTORSCOPE${vgain !== 1 ? ` ×${vgain}` : ''}${barsFixed ? ' boxes fixed' : ''}`, x + f(4), y + f(12));
       ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.fillText('□ 75 %  ○ 100 %', x + f(4), y + h - f(5));
     } else if (kind === 'ltng') {
       const pix = (xClip, yClip) => [x + ((xClip + 1) / 2) * w, y + ((1 - yClip) / 2) * h];
@@ -344,6 +424,13 @@
       ctx.fillText('R', pix(S, -S * 0.5)[0] + f(6), pix(S, -S * 0.5)[1] + f(4));
       ctx.fillStyle = 'rgba(255,255,255,0.55)';
       ctx.fillText('DIAMOND', x + f(8), y + h - f(8));
+      ctx.strokeStyle = 'rgba(255,210,120,0.45)';
+      ctx.setLineDash([f(2), f(2)]);
+      const midL = pix(-0.5, 0); const midR = pix(0.5, 0);
+      ctx.beginPath(); ctx.moveTo(midL[0], midL[1] - f(10)); ctx.lineTo(midL[0], midL[1] + f(10)); ctx.moveTo(midR[0], midR[1] - f(10)); ctx.lineTo(midR[0], midR[1] + f(10)); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(255,210,120,0.7)';
+      ctx.fillText('TIMING', x + f(8), y + f(12));
     }
     ctx.restore();
   }
