@@ -6,6 +6,8 @@ serve `/api/scopes` or `/scopes.html`.
 Run it from `apps/scopes` (default **http://127.0.0.1:8092**). Install, the LaunchAgent, Desktop Video
 and cameras are in [apps/scopes/README.md](../apps/scopes/README.md).
 
+Desk buttons that step the lineup wizard (TourBox and Stream Deck + XL only) are in [lineup-desk.md](lineup-desk.md).
+
 Scope modes (waveform, parade, vectorscope, Lightning, Diamond, false colour) and the INPUT menu:
 [apps/scopes/docs/scopes.md](../apps/scopes/docs/scopes.md).
 
