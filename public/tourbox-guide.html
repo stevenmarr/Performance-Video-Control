@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TourBox guide</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #12141a; color: #e8eef6; font: 15px/1.35 system-ui, sans-serif; }
+  header { display: flex; justify-content: space-between; gap: 12px; align-items: center; padding: 12px 16px; }
+  h1 { font-size: 18px; margin: 0; }
+  button, select { font: inherit; background: #1c2430; color: inherit; border: 1px solid #334155; border-radius: 8px; min-height: 44px; padding: 0 12px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; padding: 0 16px 24px; }
+  .card { border: 1px solid #2a3342; border-radius: 12px; padding: 10px; background: #181c24; }
+  .card h2 { margin: 0 0 8px; font-size: 13px; letter-spacing: .08em; color: #9fb0c6; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; border-bottom: 1px solid #262e3b; font-size: 13px; }
+  li span { color: #9fb0c6; }
+  .dim { color: #6d7c90; }
+  body.hud { background: #0c0e12; }
+  body.hud header, body.hud .grid, body.hud .tools { display: none; }
+  #hud { display: none; padding: 18px 20px; }
+  body.hud #hud { display: block; }
+  #hud h1 { font-size: calc(28px * var(--scale, 1)); }
+  #hud p { font-size: calc(20px * var(--scale, 1)); margin: 6px 0; }
+  #layer { display: inline-block; padding: 4px 10px; border-radius: 999px; background: #243044; }
+  #layer.on { background: #8a5a12; color: #fff; }
+  #flash { color: #f6d27a; min-height: 1.2em; }
+  @media print {
+    body { background: #fff; color: #111; }
+    header button, .tools { display: none; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; }
+    .card { break-inside: avoid; border-color: #ccc; background: #fff; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">TourBox guide</h1>
+  <div class="tools">
+    <button type="button" id="print">Print / Save as PDF</button>
+    <button type="button" id="hudBtn">HUD mode</button>
+  </div>
+</header>
+<div class="grid" id="grid"></div>
+<section id="hud" aria-label="TourBox HUD">
+  <h1 id="hudName">TourBox</h1>
+  <p id="hudCam">No camera</p>
+  <p><span id="layer">Home</span></p>
+  <p id="flash"></p>
+  <div id="last"></div>
+</section>
+<script>
+(function () {
+  const q = new URLSearchParams(location.search);
+  const hud = q.get('hud') === '1';
+  if (hud) document.body.classList.add('hud');
+  const OP = { iris: 'Iris', gain: 'Gain', shutterStep: 'Shutter', ndFilter: 'ND', masterPed: 'Master ped', pictureLevel: 'Picture level', rGain: 'Red gain', bGain: 'Blue gain', focusMode: 'Focus mode', chromaLevel: 'Chroma', gamma: 'Gamma' };
+  const LAYERS = [['Home', []], ['+Side', ['side']], ['+Top', ['top']], ['+Tall', ['tall']], ['+Short', ['short']]];
+  function short(a) {
+    if (!a || !a.action) return '—';
+    if (a.action === 'ptz.step' || a.action === 'ptz.toggle') return OP[a.op] || a.op || 'Step';
+    if (a.action === 'ptz.rate') return a.axis === 'focus' ? 'Focus' : 'Zoom';
+    if (a.action === 'ptz.presetStep') return a.dir < 0 ? 'Preset ◀' : 'Preset ▶';
+    if (a.action === 'ptz.stop') return 'Stop';
+    if (a.action === 'ptz.stopAll') return 'Stop all';
+    if (a.action === 'tourbox.gangToggle') return 'Gang';
+    if (a.action === 'ptz.oneTouchAF') return 'One-touch AF';
+    return a.op || a.action;
+  }
+  function row(bindings, control, held) {
+    const key = (held || []).join('+');
+    return (bindings || []).find((b) => b.control === control && (b.held || []).join('+') === key);
+  }
+  function label(bindings, control, held, gestures) {
+    const direct = row(bindings, control, held);
+    const bits = (gestures || []).map((ev) => direct && direct[ev] ? short(direct[ev]) : '').filter(Boolean);
+    if (bits.length) return bits.join(' · ');
+    if ((held || []).length) {
+      const home = row(bindings, control, []);
+      const hb = (gestures || []).map((ev) => home && home[ev] ? short(home[ev]) : '').filter(Boolean);
+      if (hb.length) return hb.join(' · ') + ' (from Home)';
+    }
+    return '—';
+  }
+  function paint(st) {
+    document.getElementById('title').textContent = 'TourBox · ' + (st.profileName || '');
+    const controls = (st.surface && st.surface.controls) || [];
+    document.getElementById('grid').innerHTML = LAYERS.map(([name, held]) => {
+      const items = controls.map((c) => `<li><span>${c.title}</span><b class="${label(st.bindings, c.id, held, c.gestures) === '—' ? 'dim' : ''}">${label(st.bindings, c.id, held, c.gestures)}</b></li>`).join('');
+      return `<article class="card"><h2>${name}</h2><ul>${items}</ul></article>`;
+    }).join('');
+    const scale = (st.hud && st.hud.scale) || 1;
+    document.documentElement.style.setProperty('--scale', String(scale));
+    document.body.style.opacity = String((st.hud && st.hud.opacity) || 1);
+    document.body.style.color = (st.hud && st.hud.color) || '';
+    document.getElementById('hudName').textContent = st.profileName || 'TourBox';
+    const cams = [st.cameraName, st.msu && st.msu.a && st.msu.a.name, st.msu && st.msu.b && st.msu.b.name].filter(Boolean);
+    document.getElementById('hudCam').textContent = cams.length ? cams.join(' · ') : 'No camera selected';
+    const held = st.held || [];
+    const mod = ['side', 'top', 'tall', 'short'].find((m) => held.includes(m));
+    const chip = document.getElementById('layer');
+    chip.textContent = mod ? ('+' + mod[0].toUpperCase() + mod.slice(1)) : 'Home';
+    chip.classList.toggle('on', !!mod);
+    document.getElementById('flash').textContent = st.hudFlash ? st.hudFlash.name : '';
+    const last = (st.events || []).slice().reverse().slice(0, 3).map((e) => {
+      const line = e.detail || [e.kind, e.control, e.reason].filter(Boolean).join(' ');
+      return `<p>${line}</p>`;
+    }).join('');
+    document.getElementById('last').innerHTML = last || '<p class="dim">No actions yet.</p>';
+  }
+  async function tick() {
+    try {
+      const r = await fetch('/api/surfaces/tourbox');
+      if (r.ok) paint(await r.json());
+    } catch (e) { /* Control Center is restarting */ }
+    setTimeout(tick, hud ? 200 : 500);
+  }
+  document.getElementById('print').onclick = () => window.print();
+  document.getElementById('hudBtn').onclick = () => { location.search = 'hud=1'; };
+  tick();
+})();
+</script>
+</body>
+</html>
