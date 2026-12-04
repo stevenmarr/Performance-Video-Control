@@ -33,5 +33,25 @@
 .e2p .guard{border-style:dashed;border-color:#E0B030;color:#E0B030}
 .e2p-review{font-size:12px;color:var(--dim)}
 .e2p-review li{margin:2px 0}
-@media (max-width: 1100px){.e2p-grid{grid-template-columns:1fr 1fr}}
+.e2p-shell{display:grid;grid-template-columns:220px minmax(280px,1fr) 280px;gap:12px;min-height:420px}
+.e2p-shell.bottom{grid-template-columns:1fr;min-height:0}
+.e2p-stage{position:relative;overflow:hidden;background:#12141a;border:1px solid var(--line);border-radius:12px;min-height:420px;touch-action:none}
+.e2p-world{position:absolute;left:0;top:0;transform-origin:0 0}
+.e2p-dest{position:absolute;background:#1c1f2a;border:2px solid #3a4154;box-sizing:border-box;overflow:hidden}
+.e2p-dest.sel{border-color:var(--accent)}
+.e2p-dest.live{box-shadow:inset 0 0 0 2px var(--pgm)}
+.e2p-dest.aux{background:#16181f}
+.e2p-dest-label{position:absolute;left:0;right:0;top:0;display:flex;gap:8px;align-items:center;padding:4px 8px;background:rgba(0,0,0,.45);color:#fff;font-size:12px;z-index:40}
+.e2p-dest-label em,.e2p-win em{background:var(--pgm);color:#fff;font-style:normal;font-size:10px;font-weight:800;padding:1px 4px}
+.e2p-win{position:absolute;border:2px solid var(--pvw);background:rgba(40,120,80,.35);color:#fff;text-align:left;padding:4px;overflow:hidden}
+.e2p-win.live{border-color:var(--pgm);background:rgba(160,30,40,.45)}
+.e2p-win.sel{outline:2px solid var(--accent)}
+.e2p-win.faint{opacity:.35}
+.e2p-win small{display:block;font-size:11px}
+.e2p-win i{position:absolute;width:10px;height:10px;background:#fff;border:1px solid #000}
+.e2p-win i[data-edge=nw]{left:-5px;top:-5px}.e2p-win i[data-edge=n]{left:50%;top:-5px}.e2p-win i[data-edge=ne]{right:-5px;top:-5px}
+.e2p-win i[data-edge=e]{right:-5px;top:50%}.e2p-win i[data-edge=se]{right:-5px;bottom:-5px}.e2p-win i[data-edge=s]{left:50%;bottom:-5px}
+.e2p-win i[data-edge=sw]{left:-5px;bottom:-5px}.e2p-win i[data-edge=w]{left:-5px;top:50%}
+.e2p .warn{color:#E0B030}
+@media (max-width: 1100px){.e2p-grid{grid-template-columns:1fr 1fr}.e2p-shell{grid-template-columns:1fr}}
 @media (max-width: 720px){.e2p-grid{grid-template-columns:1fr}.e2p-list{max-height:none}}
