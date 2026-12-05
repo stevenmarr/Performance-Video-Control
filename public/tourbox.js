@@ -187,7 +187,6 @@
     if (st.bank) bits.push(String(st.bank).toUpperCase());
     if (st.offline) bits.push('camera offline');
     if (st.locked) bits.push('paint locked');
-    if (st.error) bits.push(st.error);
     set('#tbxState', 'text', bits.join(' · '));
     const sel = $('#tbxPort');
     if (sel && document.activeElement !== sel) {
@@ -228,7 +227,8 @@
         const at = (e.at || '').replace('T', ' ').replace(/\..+/, '');
         return `${at}  ${e.kind || ''}${e.control ? ` ${e.control}` : ''}${e.detail ? `  ${e.detail}` : ''}${e.reason ? `  ${e.reason}` : ''}${e.ticks ? `  ${e.ticks}` : ''}`;
       });
-      const text = rows.join('\n') || 'No events yet. Enable the TourBox, quit Console, and turn a knob.';
+      if (st.error && !rows.some((line) => line.includes(String(st.error)))) rows.unshift(`port  ${st.error}`);
+      const text = rows.join('\n') || (st.error ? `port  ${st.error}` : 'No events yet. Enable the TourBox, quit Console, and turn a knob.');
       if (text !== last) { log.textContent = text; last = text; }
     }
     paintProfile(st);

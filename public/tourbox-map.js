@@ -1,6 +1,7 @@
 'use strict';
 // Picture of the TourBox on SURFACES → TOURBOX. The status card stays on CAMERA CONTROL.
-// Saved rows stay {control, held, turn|press|long}. Nothing here fires a camera.
+// Saved rows stay {control, held, turn|press|long}. One turn binding is both directions.
+// Nothing here fires a camera.
 (() => {
   const root = document.querySelector('#tbxStudio');
   const CC = window.CC;
@@ -14,6 +15,31 @@
     { id: 'tall', label: '+Tall', held: ['tall'] },
     { id: 'short', label: '+Short', held: ['short'] },
   ];
+  const SECTIONS = [
+    { id: 'rotating', title: 'Rotating Section', rows: [
+      { id: 'knob', control: 'knob', gesture: 'turn', rotary: true, group: 'Knob', title: 'Knob' },
+      { id: 'knob-press', control: 'knob', gesture: 'press', rotary: false, group: 'Knob', title: 'Press' },
+      { id: 'scroll', control: 'scroll', gesture: 'turn', rotary: true, group: 'Scroll', title: 'Scroll' },
+      { id: 'scroll-press', control: 'scroll', gesture: 'press', rotary: false, group: 'Scroll', title: 'Press' },
+      { id: 'dial', control: 'dial', gesture: 'turn', rotary: true, group: 'Dial', title: 'Dial' },
+      { id: 'dial-press', control: 'dial', gesture: 'press', rotary: false, group: 'Dial', title: 'Press' },
+    ] },
+    { id: 'prime', title: 'Prime Four Section', rows: [
+      { id: 'side', control: 'side', gesture: 'press', rotary: false, group: 'Side', title: 'Side' },
+      { id: 'top', control: 'top', gesture: 'press', rotary: false, group: 'Top', title: 'Top' },
+      { id: 'tall', control: 'tall', gesture: 'press', rotary: false, group: 'Tall', title: 'Tall' },
+      { id: 'short', control: 'short', gesture: 'press', rotary: false, group: 'Short', title: 'Short' },
+    ] },
+    { id: 'kit', title: 'Kit Section', rows: [
+      { id: 'tour', control: 'tour', gesture: 'press', rotary: false, group: 'Tour', title: 'Tour' },
+      { id: 'up', control: 'up', gesture: 'press', rotary: false, group: 'Up', title: 'Up' },
+      { id: 'down', control: 'down', gesture: 'press', rotary: false, group: 'Down', title: 'Down' },
+      { id: 'left', control: 'left', gesture: 'press', rotary: false, group: 'Left', title: 'Left' },
+      { id: 'right', control: 'right', gesture: 'press', rotary: false, group: 'Right', title: 'Right' },
+      { id: 'c1', control: 'c1', gesture: 'press', rotary: false, group: 'C1', title: 'C1' },
+      { id: 'c2', control: 'c2', gesture: 'press', rotary: false, group: 'C2', title: 'C2' },
+    ] },
+  ];
   const OP = {
     iris: 'Iris', irisMode: 'Iris mode', gain: 'Gain', shutterStep: 'Shutter', ndFilter: 'ND',
     masterPed: 'Master ped', pictureLevel: 'Picture level', rGain: 'Red gain', bGain: 'Blue gain',
@@ -25,8 +51,10 @@
   let st = null;
   let layer = 'home';
   let picked = null;
+  let pickedGesture = 'press';
   let showAdvanced = false;
   let search = '';
+  let stick = false;
   const undo = [];
   const redo = [];
   let seenImport = 0;
@@ -37,11 +65,12 @@
   }
   function heldKey(held) { return (held || []).map((h) => String(h).toLowerCase()).join('+'); }
   function layerHeld() { return (LAYERS.find((l) => l.id === layer) || LAYERS[0]).held; }
+  function layerById(id) { return LAYERS.find((l) => l.id === id) || LAYERS[0]; }
   function findRow(control, held) {
     return ((st && st.bindings) || []).find((b) => b.control === control && heldKey(b.held) === heldKey(held)) || null;
   }
   function short(action) {
-    if (!action || !action.action) return '';
+    if (!action || !action.action || action.action === 'none') return '';
     const id = action.action;
     if (id === 'ptz.step' || id === 'ptz.toggle') return OP[action.op] || 'Step';
     if (id === 'ptz.reset') return `${OP[action.op] || 'Value'} reset`;
@@ -59,20 +88,12 @@
     if (id === 'tourbox.msuPair') return action.dir < 0 ? 'Pair ◀' : 'Pair ▶';
     if (id === 'tourbox.gangToggle') return 'Gang';
     if (id === 'ptz.compare') return 'Compare';
-    return '';
+    const spec = ((st && st.catalog && st.catalog.actions) || []).find((a) => a.id === id);
+    return spec ? spec.label : '';
   }
-  function viewFor(control, held) {
-    const spec = (st.surface.controls || []).find((c) => c.id === control.id) || control;
-    const gestures = spec.gestures || [];
-    const direct = findRow(control.id, held);
-    const tags = gestures.map((ev) => ({ event: ev, label: short(direct && direct[ev]) })).filter((t) => t.label);
-    if (tags.length) return { tags, fromHome: false, label: tags.map((t) => t.label).join(' · ') };
-    if ((held || []).length) {
-      const home = findRow(control.id, []);
-      const ht = gestures.map((ev) => ({ event: ev, label: short(home && home[ev]) })).filter((t) => t.label);
-      if (ht.length) return { tags: ht, fromHome: true, label: ht.map((t) => t.label).join(' · ') };
-    }
-    return { tags: [], fromHome: false, label: '' };
+  function speedOf(action) {
+    if (!short(action)) return '';
+    return action.velocity === false ? 'SLOW' : 'SPEED';
   }
   function sentence(control, event, action) {
     const title = ((st.surface.controls || []).find((c) => c.id === control) || {}).title || control;
@@ -90,6 +111,47 @@
   function guarded(action) {
     if (!action) return false;
     return !!(action.guarded || action.liveGuard || action.action === 'ptz.sceneStep' || action.action === 'ptz.presetStep' || /^(iris|gain|shutterStep|ndFilter|masterPed|pictureLevel|chromaLevel)$/.test(action.op || ''));
+  }
+  function listRows() {
+    const out = [];
+    for (const section of SECTIONS) {
+      const groups = [];
+      for (const row of section.rows) {
+        let g = groups.find((x) => x.group === row.group);
+        if (!g) { g = { group: row.group, rows: [] }; groups.push(g); }
+        g.rows.push(row);
+      }
+      for (const g of groups) {
+        for (const lay of LAYERS) {
+          for (const row of g.rows) {
+            const binding = findRow(row.control, lay.held);
+            const action = binding && binding[row.gesture];
+            const text = short(action);
+            const home = lay.id === 'home';
+            const title = home ? row.title : (row.title === 'Press' ? `${lay.label} · Press` : `${lay.label} · ${row.group}`);
+            out.push({
+              key: `${row.id}:${lay.id}`,
+              section: section.id,
+              sectionTitle: section.title,
+              control: row.control,
+              gesture: row.gesture,
+              rotary: !!row.rotary,
+              group: row.group,
+              title,
+              layer: lay.id,
+              held: lay.held,
+              action: text || 'Not set',
+              unset: !text,
+              ccw: text || 'Not set',
+              cw: text || 'Not set',
+              speed: row.rotary ? speedOf(action) : '',
+              hold: row.gesture === 'press' ? short(binding && binding.long) : '',
+            });
+          }
+        }
+      }
+    }
+    return out;
   }
 
   async function post(body) {
@@ -114,9 +176,16 @@
     if (st.profileName) bits.push(st.profileName);
     if (st.cameraName) bits.push(st.cameraName);
     else bits.push('No camera selected');
-    if (st.port) bits.push(st.port);
-    if (st.error) bits.push(st.error);
+    if (st.port && !st.error) bits.push(st.port);
     el.textContent = bits.join(' · ');
+    const chip = $('#tbxPortChip');
+    if (chip) {
+      chip.hidden = !st.error;
+      if (st.error) chip.title = String(st.error);
+      else chip.removeAttribute('title');
+    }
+    const slog = $('#tbxStudioLog');
+    if (slog) slog.textContent = st.error ? String(st.error) : '';
     const live = $('#tbxPageLive');
     if (live) { live.hidden = !st.live; }
     const banner = $('#tbxLiveBanner');
@@ -149,37 +218,121 @@
     }).join('');
   }
 
+  function isCircle(c) { return ((c && c.box) || []).length === 3; }
+  function centerOf(c) {
+    const b = c.box || [0, 0, 0, 0];
+    if (isCircle(c)) return [b[0], b[1]];
+    return [b[0] + b[2] / 2, b[1] + b[3] / 2];
+  }
+  function icon(id) {
+    const common = 'width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"';
+    if (id === 'knob' || id === 'dial') return `<svg ${common}><circle cx="8" cy="8" r="5.2" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>`;
+    if (id === 'scroll') return `<svg ${common}><rect x="5.5" y="1.5" width="5" height="13" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>`;
+    if (id === 'side' || id === 'tall' || id === 'short' || id === 'top') return `<svg ${common}><rect x="3" y="3" width="10" height="10" rx="3" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>`;
+    return `<svg ${common}><circle cx="8" cy="8" r="3.2" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>`;
+  }
+  function marks(c) {
+    const b = c.box || [];
+    if ((c.id === 'knob' || c.id === 'dial') && b.length === 3) {
+      const n = c.id === 'dial' ? 12 : 8;
+      let lines = '';
+      for (let i = 0; i < n; i++) {
+        const a = (Math.PI * 2 * i) / n;
+        const r0 = b[2] * (c.id === 'dial' ? 0.42 : 0.55);
+        const r1 = b[2] * 0.86;
+        lines += `<line x1="${b[0] + Math.cos(a) * r0}" y1="${b[1] + Math.sin(a) * r0}" x2="${b[0] + Math.cos(a) * r1}" y2="${b[1] + Math.sin(a) * r1}" class="tbx-mark"/>`;
+      }
+      return lines;
+    }
+    if (c.id === 'scroll' && b.length === 4) {
+      const x = b[0] + b[2] / 2;
+      return `<line x1="${x}" y1="${b[1] + 1.4}" x2="${x}" y2="${b[1] + b[3] - 1.4}" class="tbx-mark"/>`;
+    }
+    if ((c.id === 'tall' || c.id === 'short') && b.length === 4) {
+      const n = c.id === 'tall' ? 3 : 2;
+      let out = '';
+      for (let i = 0; i < n; i++) {
+        const y = b[1] + (b[3] * (i + 1)) / (n + 1);
+        out += `<line x1="${b[0] + 1.1}" y1="${y}" x2="${b[0] + b[2] - 1.1}" y2="${y}" class="tbx-mark"/>`;
+      }
+      return out;
+    }
+    return '';
+  }
+
   function paintStage() {
     const stage = $('#tbxStage');
     if (!stage || !st || !st.surface) return;
     const controls = st.surface.controls || [];
-    const svg = controls.map((c) => {
+    const picture = st.surface.picture || { viewBox: '0 0 100 100', body: [26, 22, 48, 42] };
+    const body = picture.body || [26, 22, 48, 42];
+    const shapes = controls.map((c) => {
       const b = c.box || [];
-      if (c.shape === 'circle' || c.shape === 'round') {
-        return `<circle cx="${b[0]}" cy="${b[1]}" r="${b[2]}" class="tbx-shape${c.modifier ? ' mod' : ''}" />`;
+      const on = picked === c.id ? ' on' : '';
+      const mod = c.modifier ? ' mod' : '';
+      if (isCircle(c)) {
+        return `<circle cx="${b[0]}" cy="${b[1]}" r="${b[2]}" class="tbx-shape${mod}${on}"/>${marks(c)}`;
       }
-      return `<rect x="${b[0]}" y="${b[1]}" width="${b[2]}" height="${b[3]}" rx="3" class="tbx-shape${c.modifier ? ' mod' : ''}" />`;
+      const rx = c.shape === 'pill' || c.shape === 'round' ? Math.min(b[2], b[3]) / 2 : 1.2;
+      return `<rect x="${b[0]}" y="${b[1]}" width="${b[2]}" height="${b[3]}" rx="${rx}" class="tbx-shape${mod}${on}"/>${marks(c)}`;
+    }).join('');
+    const leaders = controls.map((c) => {
+      if (!c.label) return '';
+      const [cx, cy] = centerOf(c);
+      return `<line x1="${c.label[0]}" y1="${c.label[1]}" x2="${cx}" y2="${cy}" class="tbx-leader"/>`;
+    }).join('');
+    const labels = controls.map((c) => {
+      if (!c.label) return '';
+      const on = picked === c.id ? ' on' : '';
+      const learnOn = st.learn && st.lastTouched && st.lastTouched.control === c.id ? ' learn' : '';
+      return `<button type="button" class="tbx-label${on}${learnOn}" data-control="${esc(c.id)}" style="left:${c.label[0]}%;top:${c.label[1]}%">${esc(c.title)}</button>`;
     }).join('');
     const hits = controls.map((c) => {
       const b = c.box || [0, 0, 8, 8];
-      const circle = c.shape === 'circle' || c.shape === 'round';
-      const style = circle
-        ? `left:${b[0] - b[2]}%;top:${b[1] - b[2]}%;width:${b[2] * 2}%;height:${b[2] * 2}%;border-radius:50%`
-        : `left:${b[0]}%;top:${b[1]}%;width:${b[2]}%;height:${b[3]}%;border-radius:14px`;
-      const view = viewFor(c, layerHeld());
-      const tags = view.tags.map((t) => `<i>${esc(t.event === 'long' ? 'hold' : t.event)}</i>`).join('');
-      const dim = view.fromHome ? ' from-home' : (!view.label ? ' empty' : '');
-      const on = picked === c.id ? ' on' : '';
-      const learnOn = st.learn && st.lastTouched && st.lastTouched.control === c.id ? ' learn' : '';
-      return `<button type="button" class="tbx-hit${dim}${on}${learnOn}" data-control="${esc(c.id)}" style="${style}"><b>${esc(c.title)}</b><em>${view.label ? esc(view.label) : '—'}</em>${view.fromHome ? '<small>from Home</small>' : ''}${tags ? `<span class="tbx-tags">${tags}</span>` : ''}</button>`;
+      const style = isCircle(c)
+        ? `left:${b[0]}%;top:${b[1]}%;width:${Math.max(b[2] * 2, 8)}%;height:${Math.max(b[2] * 2, 8)}%;transform:translate(-50%,-50%)`
+        : `left:${b[0]}%;top:${b[1]}%;width:${b[2]}%;height:${b[3]}%`;
+      return `<button type="button" class="tbx-shape-hit" data-control="${esc(c.id)}" style="${style}" aria-label="${esc(c.title)}"></button>`;
     }).join('');
-    stage.innerHTML = `<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><rect x="1.5" y="4" width="97" height="92" rx="6" class="tbx-body"/>${svg}</svg>${hits}`;
+    stage.innerHTML = `<svg viewBox="${esc(picture.viewBox || '0 0 100 100')}" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><rect x="${body[0]}" y="${body[1]}" width="${body[2]}" height="${body[3]}" rx="8" class="tbx-body"/>${shapes}${leaders}</svg>${hits}${labels}`;
     if (st.learn && st.lastTouched && st.lastTouched.control && st.lastTouched.at !== stage.dataset.touch) {
       stage.dataset.touch = String(st.lastTouched.at || '');
       picked = st.lastTouched.control;
+      const spec = controls.find((c) => c.id === picked);
+      pickedGesture = spec && (spec.gestures || []).includes('turn') ? 'turn' : 'press';
       const held = st.lastTouched.held || [];
       if (held.length === 1 && LAYERS.some((l) => l.id === held[0])) layer = held[0];
+      stick = true;
     }
+  }
+
+  function paintSettings() {
+    const host = $('#tbxSettings');
+    if (!host || !st) return;
+    const rows = listRows();
+    let html = '<h3>Preset Settings</h3>';
+    let section = '';
+    let group = '';
+    for (const row of rows) {
+      if (row.section !== section) {
+        if (section) html += '</section>';
+        section = row.section;
+        group = '';
+        html += `<section class="tbx-sec"><h4>${esc(row.sectionTitle)}</h4>`;
+      }
+      if (row.group !== group && row.layer === 'home' && row.gesture !== 'press') {
+        group = row.group;
+        if (row.section === 'rotating') html += `<h4>${esc(row.group)}</h4>`;
+      }
+      const on = picked === row.control && layer === row.layer && pickedGesture === row.gesture;
+      const unset = row.unset ? ' unset' : '';
+      const acts = row.rotary
+        ? `<span class="tbx-act${unset}">↺ ${esc(row.ccw)}</span><span class="tbx-act${unset}">↻ ${esc(row.cw)}</span><span class="tbx-speed">${esc(row.speed)}</span>`
+        : `<span class="tbx-act${unset}" style="grid-column: span 2">${esc(row.action)}${row.hold ? ` · Hold: ${esc(row.hold)}` : ''}</span><span></span>`;
+      html += `<div class="tbx-row${row.layer === 'home' ? '' : ' layer'}${on ? ' on' : ''}" role="option" tabindex="0" aria-selected="${on ? 'true' : 'false'}" data-rowkey="${esc(row.key)}" data-control="${esc(row.control)}" data-layer="${esc(row.layer)}" data-gesture="${esc(row.gesture)}"><span class="tbx-ico">${icon(row.control)}</span><span class="tbx-name">${esc(row.title)}</span>${acts}<button type="button" class="tbx-x" data-row-clear="1" aria-label="Clear ${esc(row.title)}">×</button></div>`;
+    }
+    if (section) html += '</section>';
+    host.innerHTML = html;
   }
 
   function rowsFor(event) {
@@ -210,7 +363,7 @@
     const host = $('#tbxInspector');
     if (!host || !st) return;
     const control = (st.surface.controls || []).find((c) => c.id === picked);
-    if (!control) { host.innerHTML = '<p class="note">Click a control on the picture.</p>'; return; }
+    if (!control) { host.innerHTML = '<p class="note">Click a control on the picture or a row in the list.</p>'; return; }
     const row = findRow(control.id, layerHeld()) || { control: control.id, held: layerHeld() };
     const slots = (control.gestures || []).map((ev) => {
       const action = row[ev] || null;
@@ -223,7 +376,6 @@
       const options = [`<option value="">— nothing —</option>`].concat(groups.map((g) => {
         const opts = g.items.map((item) => {
           const value = item.op ? `${item.action}|${item.op}` : item.action;
-          const cur = action && action.action === item.action && (item.op ? action.op === item.op : !action.op || !item.op);
           const selected = action && action.action === item.action && (!item.op || action.op === item.op) ? ' selected' : '';
           return `<option value="${esc(value)}"${selected}>${esc(item.label)}</option>`;
         }).join('');
@@ -231,7 +383,8 @@
       })).join('');
       const extra = extras(ev, action);
       const title = ev === 'long' ? 'Hold (800 ms)' : (ev === 'turn' ? 'Turn' : 'Press');
-      return `<section class="tbx-slot" data-event="${ev}"><h4>${title}</h4>
+      const on = ev === pickedGesture ? ' on' : '';
+      return `<section class="tbx-slot${on}" data-event="${ev}"><h4>${title}</h4>
         <input class="tbx-search" data-event="${ev}" placeholder="Search, for example iris" value="${esc(search)}" aria-label="Search actions">
         <select class="tbx-pick" data-event="${ev}" aria-label="${title}">${options}</select>
         ${extra}
@@ -239,8 +392,9 @@
         <button type="button" class="btn mini ghost" data-clear="${ev}">Clear</button>
       </section>`;
     }).join('');
-    host.innerHTML = `<h3>${esc(control.title)}</h3>
-      <p class="note small">${control.modifier ? 'Holding this button selects its layer. You can still give it a press and a hold.' : 'Choose what this control does on the layer you have selected.'}</p>
+    const lay = layerById(layer);
+    host.innerHTML = `<h3>${esc(control.title)} · ${esc(lay.label)}</h3>
+      <p class="note small">${control.modifier ? 'Holding this button selects its layer. You can still give it a press and a hold.' : 'Choose what this control does on the layer you have selected. A turn uses one action: clockwise raises it, counter-clockwise lowers it.'}</p>
       ${slots}
       <button type="button" class="btn mini ghost" id="tbxResetControl">Reset this control to factory</button>
       <button type="button" class="btn mini ghost" id="tbxAdvanced">${showAdvanced ? 'Hide advanced' : 'Advanced'}</button>
@@ -260,13 +414,18 @@
       else if (f === 'dir') bits.push(selectField('dir', action.dir < 0 ? '-1' : '1', [{ value: '1', label: 'Next' }, { value: '-1', label: 'Previous' }]));
       else if (f === 'bank') bits.push(selectField('bank', action.bank || '', (cat.banks || []).map((b) => ({ value: b, label: b }))));
       else if (f === 'profile') bits.push(selectField('profile', action.profile || '', (st.profiles || []).map((p) => ({ value: p.id, label: p.name || p.id }))));
+      else if (f === 'velocity') bits.push(selectField('velocity', action.velocity === false ? 'slow' : 'speed', [{ value: 'speed', label: 'SPEED' }, { value: 'slow', label: 'SLOW' }]));
+    }
+    if (event === 'turn' && !bits.some((b) => b.includes('data-field="velocity"'))) {
+      bits.push(selectField('velocity', action.velocity === false ? 'slow' : 'speed', [{ value: 'speed', label: 'SPEED' }, { value: 'slow', label: 'SLOW' }]));
     }
     const note = guarded(action) ? '<p class="tbx-guard">guarded: asks before firing on air</p>' : '';
     return `${bits.join('')}${note}`;
   }
   function selectField(name, value, options) {
+    const labels = { target: 'Which camera', dir: 'Which way', op: 'What', velocity: 'Speed' };
     const opts = options.map((o) => `<option value="${esc(o.value)}"${String(o.value) === String(value) ? ' selected' : ''}>${esc(o.label)}</option>`).join('');
-    return `<label class="tbx-field-label">${esc(name === 'target' ? 'Which camera' : name === 'dir' ? 'Which way' : name === 'op' ? 'What' : name)} <select class="tbx-field" data-field="${esc(name)}">${opts}</select></label>`;
+    return `<label class="tbx-field-label">${esc(labels[name] || name)} <select class="tbx-field" data-field="${esc(name)}">${opts}</select></label>`;
   }
 
   function paintPresets() {
@@ -308,13 +467,29 @@
 
   function paint() {
     if (!st) return;
+    const active = document.activeElement;
+    const focusKey = active && active.getAttribute && active.getAttribute('data-rowkey');
+    const settings = $('#tbxSettings');
+    const scroll = settings ? settings.scrollTop : 0;
     followHand();
     paintStatus();
     paintLayers();
     paintStage();
+    paintSettings();
     paintInspector();
     paintPresets();
     paintCombos();
+    const box = $('#tbxSettings');
+    if (box) box.scrollTop = scroll;
+    if (stick && box) {
+      const on = box.querySelector('.tbx-row.on');
+      if (on) on.scrollIntoView({ block: 'nearest' });
+      stick = false;
+    }
+    if (focusKey && box) {
+      const again = box.querySelector(`[data-rowkey="${focusKey}"]`);
+      if (again && active !== again) again.focus({ preventScroll: true });
+    }
   }
 
   function currentBindingFromInspector() {
@@ -330,6 +505,7 @@
       const spec = { action };
       if (op) spec.op = op;
       slot.querySelectorAll('select.tbx-field').forEach((f) => {
+        if (f.dataset.field === 'velocity') { spec.velocity = f.value !== 'slow'; return; }
         if (!f.value) return;
         if (f.dataset.field === 'dir') spec.dir = Number(f.value);
         else spec[f.dataset.field] = f.value;
@@ -343,11 +519,49 @@
     return row;
   }
 
+  function selectControl(id, gesture, nextLayer) {
+    picked = id;
+    if (nextLayer) layer = nextLayer;
+    const spec = ((st && st.surface && st.surface.controls) || []).find((c) => c.id === id);
+    pickedGesture = gesture || (spec && (spec.gestures || []).includes('turn') ? 'turn' : 'press');
+    search = '';
+    stick = true;
+    paint();
+  }
+
   root.addEventListener('click', (ev) => {
-    const hit = ev.target.closest('.tbx-hit');
-    if (hit) { picked = hit.getAttribute('data-control'); search = ''; paintInspector(); paintStage(); return; }
+    const clearer = ev.target.closest('[data-row-clear]');
+    if (clearer) {
+      const rowEl = clearer.closest('.tbx-row');
+      if (!rowEl) return;
+      const control = rowEl.getAttribute('data-control');
+      const nextLayer = rowEl.getAttribute('data-layer');
+      const gesture = rowEl.getAttribute('data-gesture');
+      const held = layerById(nextLayer).held.slice();
+      picked = control;
+      layer = nextLayer;
+      pickedGesture = gesture;
+      pushUndo(snapshot(control, held));
+      const prev = findRow(control, held) || { control, held };
+      const row = { control, held: held.slice(), turn: prev.turn, press: prev.press, long: prev.long };
+      delete row[gesture];
+      post({ binding: row });
+      return;
+    }
+    const rowEl = ev.target.closest('.tbx-row');
+    if (rowEl) {
+      selectControl(rowEl.getAttribute('data-control'), rowEl.getAttribute('data-gesture'), rowEl.getAttribute('data-layer'));
+      return;
+    }
+    const hit = ev.target.closest('.tbx-label, .tbx-shape-hit');
+    if (hit) { selectControl(hit.getAttribute('data-control')); return; }
     const lay = ev.target.closest('[data-layer]');
-    if (lay) { layer = lay.getAttribute('data-layer'); paint(); return; }
+    if (lay) {
+      layer = lay.getAttribute('data-layer');
+      stick = true;
+      paint();
+      return;
+    }
     if (ev.target.id === 'tbxUndo') {
       const item = undo.pop();
       if (!item) return;
@@ -379,7 +593,7 @@
       return;
     }
     const jump = ev.target.closest('[data-jump]');
-    if (jump) { picked = jump.getAttribute('data-jump'); paint(); return; }
+    if (jump) { selectControl(jump.getAttribute('data-jump')); return; }
     const preset = ev.target.closest('[data-preset]');
     if (preset) { post({ profile: preset.getAttribute('data-preset') }); return; }
     if (ev.target.id === 'tbxNewBlank') { post({ preset: { op: 'create', from: 'blank', name: 'New preset' } }); return; }
@@ -420,10 +634,23 @@
       return;
     }
     const combo = ev.target.closest('[data-combo]');
-    if (combo) {
-      picked = combo.getAttribute('data-combo');
-      paintInspector();
-    }
+    if (combo) selectControl(combo.getAttribute('data-combo'));
+  });
+
+  root.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp' && ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
+    const t = ev.target;
+    if (t && (t.matches && t.matches('input, select, textarea'))) return;
+    if (t && t.closest && t.closest('.tbx-inspector, .tbx-presets')) return;
+    const flat = listRows();
+    if (!flat.length) return;
+    let i = flat.findIndex((r) => r.control === picked && r.layer === layer && r.gesture === pickedGesture);
+    const dir = (ev.key === 'ArrowDown' || ev.key === 'ArrowRight') ? 1 : -1;
+    if (i < 0) i = 0;
+    else i = Math.max(0, Math.min(flat.length - 1, i + dir));
+    const row = flat[i];
+    ev.preventDefault();
+    selectControl(row.control, row.gesture, row.layer);
   });
 
   root.addEventListener('change', (ev) => {

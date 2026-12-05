@@ -565,6 +565,7 @@
       <div id="tbxStudio">
         <div class="tbx-top">
           <div class="tbx-status" id="tbxPageStatus">…</div>
+          <span class="chip" id="tbxPortChip" hidden>Port</span>
           <span class="chip" id="tbxPageLive" hidden>LIVE</span>
           <div class="row tbx-tools">
             <label class="chk" for="tbxProfile">Preset
@@ -583,17 +584,23 @@
         <p class="note" id="tbxLearnBanner" hidden>LEARN MODE: controls will not fire</p>
         <div class="tbx-layers" id="tbxLayers" role="tablist" aria-label="TourBox layers"></div>
         <div class="tbx-work">
-          <aside class="tbx-presets" id="tbxPresets" aria-label="TourBox presets"></aside>
-          <div class="tbx-stage-wrap">
-            <div class="tbx-stage" id="tbxStage"></div>
-            <p class="note small" id="tbxModNote">Holding Side, Top, Tall, or Short selects that layer. The button can still have its own press and hold on Home.</p>
+          <div class="tbx-side">
+            <aside class="tbx-presets" id="tbxPresets" aria-label="TourBox presets"></aside>
+            <div class="tbx-stage-wrap">
+              <div class="tbx-stage" id="tbxStage"></div>
+              <p class="note small" id="tbxModNote">Holding Side, Top, Tall, or Short selects that layer. The button can still have its own press and hold on Home.</p>
+            </div>
           </div>
-          <aside class="tbx-inspector" id="tbxInspector" aria-label="Assignment">
-            <p class="note">Click a control on the picture.</p>
-          </aside>
+          <div class="tbx-main">
+            <div class="tbx-settings" id="tbxSettings" role="listbox" aria-label="Preset Settings" tabindex="0"></div>
+            <aside class="tbx-inspector" id="tbxInspector" aria-label="Assignment">
+              <p class="note">Click a control on the picture.</p>
+            </aside>
+          </div>
         </div>
         <div id="tbxCombos" class="tbx-combos" hidden></div>
         <div id="tbxCheck" class="tbx-check" hidden></div>
+        <pre class="note small tbx-studio-log" id="tbxStudioLog"></pre>
         <div id="tbxMapWrap" class="tbx-map-wrap" hidden>
           <table class="tbx-map" id="tbxMap">
             <thead><tr><th>Control</th><th>Held</th><th>Turn</th><th>Press</th><th>Long</th></tr></thead>

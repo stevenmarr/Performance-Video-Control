@@ -152,6 +152,73 @@
     return grid + row('touch', 'pages-touch-row') + row('encoder', 'pages-encoder-row');
   }
 
+  function slotName(slot) {
+    if (!slot || !slot.buttonId) return 'Not set';
+    const button = byButton(slot.buttonId);
+    return button ? button.name : 'Not set';
+  }
+
+  // Stream Deck + XL only. The picture is the hardware: 4×9 keys, the touch
+  // strip, then the six dials. The list selects the same slot. Page data stays
+  // {buttonId, row, col} for keys and {buttonId, col} for encoders and touch.
+  // One encoder button is both turn directions. Press is not a separate binding.
+  function plusxlConsole(surface, page) {
+    const cols = surface.cols;
+    const rows = surface.rows;
+    const knobs = surface.knobCols || [];
+    const keys = [];
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) keys.push(slotButton('key', r, c, page));
+    }
+    const touch = [];
+    const dials = [];
+    for (let c = 0; c < cols; c++) {
+      if (!knobs.includes(c)) {
+        touch.push('<div class="xl-gap"></div>');
+        dials.push('<div class="xl-gap"></div>');
+        continue;
+      }
+      touch.push(slotButton('touch', 0, c, page));
+      dials.push(`<div class="xl-dial">${slotButton('encoder', 0, c, page)}</div>`);
+    }
+    const keyList = [];
+    for (let r = 0; r < rows; r++) {
+      keyList.push(`<h4>Row ${r + 1}</h4>`);
+      for (let c = 0; c < cols; c++) {
+        const slot = page && (page.keys || []).find((s) => s.row === r && s.col === c);
+        const on = held && held.kind === 'key' && held.row === r && held.col === c;
+        keyList.push(`<div class="xl-row${on ? ' on' : ''}" role="option" tabindex="0" data-kind="key" data-row="${r}" data-col="${c}"><span class="xl-k">Key ${c + 1}</span><span class="xl-act">${esc(slotName(slot))}</span>${on ? '<button type="button" class="xl-x" data-clear aria-label="Clear">×</button>' : ''}</div>`);
+      }
+    }
+    const touchList = knobs.map((c) => {
+      const slot = page && (page.touch || []).find((s) => s.col === c);
+      const on = held && held.kind === 'touch' && held.col === c;
+      return `<div class="xl-row${on ? ' on' : ''}" role="option" tabindex="0" data-kind="touch" data-col="${c}"><span class="xl-k">Touch ${c + 1}</span><span class="xl-act">${esc(slotName(slot))}</span>${on ? '<button type="button" class="xl-x" data-clear aria-label="Clear">×</button>' : ''}</div>`;
+    }).join('');
+    const dialList = knobs.map((c, i) => {
+      const slot = page && (page.encoders || []).find((s) => s.col === c);
+      const name = slotName(slot);
+      const on = held && held.kind === 'encoder' && held.col === c;
+      return `<div class="xl-row${on ? ' on' : ''}" role="option" tabindex="0" data-kind="encoder" data-col="${c}"><span class="xl-k">Dial ${i + 1}</span><span class="xl-act">↺ ${esc(name)}</span><span class="xl-act">↻ ${esc(name)}</span><span class="xl-act">Press Not set</span>${on ? '<button type="button" class="xl-x" data-clear aria-label="Clear">×</button>' : ''}</div>`;
+    }).join('');
+    const pageName = page ? page.name : 'No page';
+    return `<div class="xl-console" data-xl-console="plusxl">
+      <div class="xl-picture" aria-label="Stream Deck + XL">
+        <div class="xl-body">
+          <div class="xl-keys">${keys.join('')}</div>
+          <div class="xl-touchbar"><div class="xl-touchline" aria-hidden="true"></div><div class="xl-touch">${touch.join('')}</div></div>
+          <div class="xl-dials">${dials.join('')}</div>
+        </div>
+      </div>
+      <div class="xl-list" aria-label="Stream Deck + XL page">
+        <h3>${esc(pageName)}</h3>
+        <section><h3>Keys</h3>${keyList.join('')}</section>
+        <section><h3>Touch strip</h3>${touchList}</section>
+        <section><h3>Dials</h3>${dialList}</section>
+      </div>
+    </div>`;
+  }
+
   function syncPage() {
     const surface = surfaceOf();
     const matching = surface ? pagesFor(surface.id) : [];
@@ -199,7 +266,7 @@
     </div>
     <p class="note small">${page ? (matching.length === 1 ? 'This is the only saved page for this size.' : `${matching.length} saved pages for this size.`) : 'No named page on this surface yet. The grid below is empty.'}</p>` : '';
     const library = surface ? `<div class="section-title">Library</div><div class="pages-lib">${buttons.length ? buttons.map((b) => `<button type="button" class="btn mini${armed === b.id ? ' on' : ''}" draggable="true" data-lib="${esc(b.id)}">${esc(b.name)} <small>${esc(ELEMENT[b.element] || b.element)}</small></button>`).join('') : '<p class="note small">No library buttons yet. Create them on Buttons.</p>'}</div>
-    <p class="note small">${armed ? `Placing ${esc(byButton(armed) ? byButton(armed).name : 'button')}. Click a matching slot, or drag it.` : held ? 'Moving. Click another slot, or clear this one.' : 'Select a button, then a slot. Drag works the same way. Click a filled slot to move it.'}</p>
+    <p class="note small">${armed ? `Placing ${esc(byButton(armed) ? byButton(armed).name : 'button')}. Click a matching slot, or drag it.` : held ? (surface && surface.id === 'plusxl' ? 'Selected on the + XL. Drag a filled key to move it, or clear this slot.' : 'Moving. Click another slot, or clear this one.') : 'Select a button, then a slot. Drag works the same way. Click a filled slot to move it.'}</p>
     ${held ? '<button type="button" class="btn" data-clear>Clear slot</button>' : ''}` : '';
     const slots = page ? ((page.keys || []).length + (page.encoders || []).length + (page.touch || []).length) : 0;
     const canPush = !!(page && device && device.source === 'plugin');
@@ -212,8 +279,11 @@
     </div>
     ${warnText ? `<p class="note small">${esc(warnText)}</p>` : ''}
     ${canPush && !slots ? '<p class="note small">This page has no buttons. Push will be refused.</p>' : ''}`;
-    const board = surface ? `<div class="pages-board">${boardHtml(surface, page)}</div>
-      <p class="note small">Built-in pages already on a deck stay on that stack. Row 1 is the top. On + XL, row 4 column 9 is the bottom-right key. Push sends this page.</p>` : '';
+    const board = surface ? (surface.id === 'plusxl'
+      ? `<div class="pages-board">${plusxlConsole(surface, page)}</div>
+      <p class="note small">Stream Deck + XL only. 36 keys, then the touch strip, then 6 dials. The list selects the same key or dial. A dial shows its button on turn left and turn right. Press is not stored on the page. Other deck models keep the plain grid. Page data is unchanged.</p>`
+      : `<div class="pages-board">${boardHtml(surface, page)}</div>
+      <p class="note small">Built-in pages already on a deck stay on that stack. Row 1 is the top. On + XL, row 4 column 9 is the bottom-right key. Push sends this page.</p>`) : '';
     root.innerHTML = `<div class="pages-layout">
       <aside>
         ${group('Plugin', all.plugin)}
@@ -530,6 +600,14 @@
     const slot = readSlot(hit);
     const page = syncPage();
     if (!page) { notice = 'Create a page before assigning a button.'; paint(); return; }
+    const plusxl = surfaceOf() && surfaceOf().id === 'plusxl';
+    if (plusxl) {
+      if (armed) { run(place(armed, slot, null)); return; }
+      if (held && sameSlot(held, slot)) { held = null; paint(); return; }
+      held = slot;
+      paint();
+      return;
+    }
     if (armed) {
       run(place(armed, slot, null));
       return;
@@ -543,6 +621,30 @@
     }
     const filled = occupant(page, slot);
     if (filled) { held = slot; paint(); }
+  });
+
+  root.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return;
+    const surface = surfaceOf();
+    if (!surface || surface.id !== 'plusxl') return;
+    const t = ev.target;
+    if (t && t.matches && t.matches('input, select, textarea')) return;
+    if (!t || !t.closest || !t.closest('.xl-console')) return;
+    const order = [];
+    for (let r = 0; r < surface.rows; r++) {
+      for (let c = 0; c < surface.cols; c++) order.push({ kind: 'key', row: r, col: c });
+    }
+    for (const c of surface.knobCols || []) order.push({ kind: 'touch', col: c });
+    for (const c of surface.knobCols || []) order.push({ kind: 'encoder', col: c });
+    let i = order.findIndex((s) => sameSlot(held, s));
+    const dir = ev.key === 'ArrowDown' ? 1 : -1;
+    if (i < 0) i = 0;
+    else i = Math.max(0, Math.min(order.length - 1, i + dir));
+    held = order[i];
+    ev.preventDefault();
+    paint();
+    const on = root.querySelector('.xl-row.on');
+    if (on) on.focus();
   });
 
   root.addEventListener('dragstart', (ev) => {
