@@ -1,11 +1,10 @@
 'use strict';
-// BUTTONS. Pick a system action, then set the label, feedback, gauge, and readout.
-// The saved record is still a library button. Role, element, and theme stay in Advanced.
+// BUTTONS. Pick what the button does, then set the label, color, feedback, gauge, and readout.
+// Role and element stay on the saved record. They are not a step in the editor.
 (() => {
   const root = document.querySelector('#buttonRoot');
   if (!root || !window.CC) return;
   const { api, toast, run, esc } = window.CC;
-  const ROLE_LABEL = { program: 'Program', preview: 'Preview', hot: 'Hot', shift: 'Shift', memory: 'Memory', macro: 'Macro', nav: 'Nav', tab: 'Tab', info: 'Info', toggle: 'Toggle' };
   const EFFECTS = [
     { id: 'background', label: 'Background' },
     { id: 'border', label: 'Border / tally' },
@@ -187,7 +186,7 @@
         <label>Background<input data-style="bgcolor" value="${esc((button.style && button.style.bgcolor) || '')}" placeholder="From the job"></label>
         <label>Text color<input data-style="color" value="${esc((button.style && button.style.color) || '')}" placeholder="From the job"></label>
       </div>
-      <h3>Action</h3>
+      <h3>What it does</h3>
       <p class="note small">${hit ? esc(actionTitle(hit.action)) : 'No press. This button only shows a gauge or a number.'}</p>
       ${options ? `<div class="bl-fields">${options}</div>` : ''}
       <button type="button" class="btn mini" id="blClearAct">Monitor only</button>
@@ -210,16 +209,13 @@
   }
 
   function advancedHtml(button) {
-    const roles = Object.keys(ROLE_LABEL).map((r) => `<option value="${esc(r)}"${r === button.role ? ' selected' : ''}>${esc(ROLE_LABEL[r])}</option>`).join('');
-    const elements = ['button', 'encoder', 'touch-segment'].map((el) => `<option value="${el}"${button.element === el ? ' selected' : ''}>${el === 'button' ? 'Key' : el === 'encoder' ? 'Encoder' : 'Touch segment'}</option>`).join('');
+    const elements = ['button', 'encoder', 'touch-segment'].map((el) => `<option value="${el}"${button.element === el ? ' selected' : ''}>${el === 'button' ? 'Key' : el === 'encoder' ? 'Dial' : 'Touch strip'}</option>`).join('');
     return `<div class="bl-fields bl-advanced">
-      <label>Element<select data-field="element">${elements}</select></label>
-      <label>Role<select data-field="role">${roles}</select></label>
-      <label>Look<select data-field="theme"><option value="dark"${button.theme !== 'light' ? ' selected' : ''}>Dark (mission-critical)</option><option value="light"${button.theme === 'light' ? ' selected' : ''}>Light</option></select></label>
+      <label>Where it sits<select data-field="element">${elements}</select></label>
+      <label>Look<select data-field="theme"><option value="dark"${button.theme !== 'light' ? ' selected' : ''}>Dark</option><option value="light"${button.theme === 'light' ? ' selected' : ''}>Light</option></select></label>
       <label>Caption<input data-field="caption" value="${esc(button.caption || '')}"></label>
-      <p class="note small">Stored id: ${esc((primaryAction(button) && primaryAction(button).action) || 'none')}</p>
     </div>
-    <p class="note small">Advanced is the stored role, element, and action id. The main list is the system action.</p>`;
+    <p class="note small">The job color is stored with the button. The list above is what it does.</p>`;
   }
 
   function pickerHtml() {

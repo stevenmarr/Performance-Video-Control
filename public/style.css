@@ -440,10 +440,10 @@ body.tab-xpresets .transport.xtransport{display:flex}
 .capture-row .slot-in{width:90px}
 /* dashboard */
 .dash{overflow:auto}
-.dash-head{display:flex;align-items:flex-end;gap:16px;margin:4px 0 16px}
-.dash-title{font-size:22px;font-weight:900;letter-spacing:.18em}
-.dash-sub{color:var(--dim);font-size:13px;max-width:780px;margin-top:4px}
-.dash-clock{font:700 28px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#cfe2ff;letter-spacing:.06em;background:#0f1318;border:1px solid var(--line);border-radius:10px;padding:10px 14px}
+.dash-head{display:flex;align-items:center;gap:16px;margin:0 0 12px}
+.dash-title{font-size:18px;font-weight:800;letter-spacing:.08em}
+.dash-sub{color:var(--dim);font-size:13px;max-width:520px;margin-top:2px;line-height:1.35}
+.dash-clock{font:700 16px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#cfe2ff;letter-spacing:.04em;background:#0f1318;border:1px solid var(--line);border-radius:10px;padding:8px 10px}
 /* Cards stay inside the window. 340px let five systems share a row and the two-column
    connection form (inputs' default min-content) paint across the next card. */
 .sys-cols{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start}
@@ -974,7 +974,10 @@ body.tab-atem .main{gap:14px}
 .fu-gbody{display:flex;gap:12px;margin-top:6px;flex-wrap:wrap;align-items:flex-start}.fu-gbody select[multiple]{min-width:220px}
 .fu-dests{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.fu-dest{display:flex;gap:3px;align-items:center;font-size:12px}
 /* 0.11.0 SYSTEMS: dense LIST, search, status filter */
-.dash-filters{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}.dash-filters .dash-groups{margin-bottom:0}
+.dash-filters{display:flex;align-items:center;gap:12px;flex-wrap:nowrap;margin-bottom:12px}
+.dash-filters .dash-groups{flex:1 1 auto;min-width:0;flex-wrap:nowrap;overflow-x:auto;margin:0;padding-bottom:2px}
+.dash-filters .dash-groups .mode{flex:0 0 auto;padding:6px 10px;font-size:11px;letter-spacing:.04em}
+.dash-filters #dashStatus{flex:0 0 auto}
 .dash-search{min-width:240px;width:300px}
 .sys-cards.list{grid-template-columns:repeat(auto-fill,minmax(min(100%,860px),1fr));gap:6px}
 .sys-card.sys-line{padding:6px 10px 6px 14px;gap:4px;border-radius:9px;flex-direction:column}
@@ -1448,8 +1451,8 @@ nav.tabs{padding:0 6px}
 .pages-board .pages-encoder-row .pages-hit{border-radius:999px}
 
 /* Stream Deck + XL console. Other deck models keep the plain grid. */
-.xl-console{display:grid;grid-template-columns:minmax(280px,1.2fr) minmax(260px,.9fr);gap:12px;align-items:start}
-.xl-body{background:#14171c;border:1px solid #2a313b;border-radius:22px;padding:12px 12px 16px;display:flex;flex-direction:column;gap:8px;width:100%;max-width:720px}
+.xl-console{display:grid;grid-template-columns:minmax(420px,1.4fr) minmax(280px,340px);gap:20px;align-items:start}
+.xl-body{background:#14171c;border:1px solid #2a313b;border-radius:22px;padding:14px 14px 18px;display:flex;flex-direction:column;gap:8px;width:100%;max-width:960px}
 .xl-keys{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:4px}
 .xl-console .deck-key{aspect-ratio:1;min-height:0;height:auto;width:100%}
 .xl-console .deck-key svg{width:100%;height:100%;aspect-ratio:1}
@@ -1458,6 +1461,16 @@ nav.tabs{padding:0 6px}
 .xl-touch,.xl-dials{position:relative;display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:4px;align-items:center}
 .xl-dial{display:flex;justify-content:center}
 .xl-dial .pages-hit,.xl-dial .pages-empty,.xl-dial .pages-encoder{aspect-ratio:1;border-radius:50%;width:78%;margin:0 auto;overflow:hidden}
+.xl-cap{margin:2px 2px 0;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+.slot-inspector{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px 16px 20px}
+.slot-inspector h3{margin:0 0 4px;font-size:16px;font-weight:750;letter-spacing:0}
+.slot-inspector .hint{margin:0 0 14px;line-height:1.4}
+.slot-inspector label,.bl-action,.bl-target{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700;color:var(--dim);margin:0 0 12px}
+.slot-inspector input,.slot-inspector select,.bl-action select,.bl-action input{height:36px;background:var(--input-bg);color:var(--input-ink);border:1px solid var(--line);border-radius:8px;padding:0 8px;font:inherit;font-weight:600}
+.bl-action select{height:36px;min-height:36px}
+.color-line{display:flex;gap:8px;align-items:center}
+.color-line input[type=color]{width:42px;height:36px;padding:2px;background:transparent;border:1px solid var(--line);border-radius:8px;flex:0 0 auto}
+.color-line input:not([type=color]){flex:1;min-width:0}
 .xl-list{max-height:70vh;overflow:auto;background:#14181e;border:1px solid #2c3340;border-radius:12px;padding:8px}
 .xl-list h3{margin:8px 8px 4px;font-size:13px;letter-spacing:.04em}
 .xl-list h4{margin:8px 8px 2px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#9aa8ba}
@@ -1505,10 +1518,32 @@ nav.tabs{padding:0 6px}
 .provision .prov-steps li.on{color:var(--accent,#6cf);font-weight:700}
 #ptzCropCtl.dim{opacity:.45;pointer-events:none}
 
-/* SURFACES tab — Page Builder (designer Phase B) */
-.surfaces-sub { display: flex; gap: 4px; margin: 8px 0 12px; flex-wrap: wrap; }
-.surfaces-sub .subtab { background: #1a1a1a; color: #ccc; border: 1px solid #333; padding: 6px 12px; border-radius: 4px; cursor: pointer; }
-.surfaces-sub .subtab.active { background: #2a4a6a; color: #fff; border-color: #4a8; }
+/* SURFACES tab — Page, Button, Decks, TourBox, Check */
+.surfaces-sub { display: flex; gap: 4px; margin: 4px 0 16px; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+.surfaces-sub .subtab { background: transparent; color: var(--dim); border: 0; border-bottom: 2px solid transparent; padding: 8px 14px; border-radius: 0; cursor: pointer; font-weight: 750; letter-spacing: .06em; font-size: 12px; }
+.surfaces-sub .subtab.active { background: transparent; color: var(--text); border-bottom-color: var(--accent); }
+.page-studio{display:flex;flex-direction:column;gap:12px}
+.page-toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.page-size{font-size:13px;font-weight:700;letter-spacing:.04em;color:var(--dim);white-space:nowrap}
+.page-pages{display:flex;flex-wrap:wrap;gap:6px;flex:1;min-width:0}
+.page-pages .deck-page{width:auto}
+.page-more{position:relative}
+.page-more > summary{list-style:none;cursor:pointer;height:36px;display:inline-flex;align-items:center;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);font-weight:700}
+.page-more > summary::-webkit-details-marker{display:none}
+.page-panel{position:absolute;right:0;top:calc(100% + 6px);z-index:30;width:min(340px,80vw);max-height:70vh;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;box-shadow:0 16px 40px rgba(0,0,0,.45)}
+.page-panel label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--dim);margin:0 0 8px}
+.page-panel input{height:36px;background:var(--input-bg);color:var(--input-ink);border:1px solid var(--line);border-radius:8px;padding:0 8px}
+.btn-rail{display:flex;flex-direction:column;gap:8px;min-width:0}
+.btn-starters{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.btn-starters .btn{width:100%}
+.bl-group{display:flex;flex-direction:column;gap:6px;margin-top:12px}
+.bl-work{display:grid;grid-template-columns:160px minmax(0,1fr);gap:20px;align-items:start}
+.bl-essentials{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px 16px}
+.bl-essentials label,.bl-target{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700;color:var(--dim)}
+.bl-essentials input,.bl-essentials select{height:36px;background:var(--input-bg);color:var(--input-ink);border:1px solid var(--line);border-radius:8px;padding:0 8px;font:inherit;font-weight:600}
+.bl-more{margin-top:8px;border-top:1px solid var(--line);padding-top:8px}
+.bl-more > summary{cursor:pointer;font-weight:700;color:var(--dim);padding:8px 0}
+@media (max-width:800px){.bl-work{grid-template-columns:1fr}}
 .surfaces-pane { min-height: 200px; }
 .builder-toolbar { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
 .builder-toolbar label { display: flex; gap: 6px; align-items: center; }

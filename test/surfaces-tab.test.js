@@ -27,3 +27,19 @@ test('Page Builder elements are present', () => {
   assert.match(html, /id="surfacesPages"/);
   assert.match(html, /LIVE ON DECK|live-pill|WHAT CHANGED/);
 });
+
+test('the button editor asks for the action, not a button class', () => {
+  const ui = fs.readFileSync(path.join(__dirname, '..', 'public', 'button-library.js'), 'utf8');
+  assert.match(ui, /What it does/);
+  assert.match(ui, /data-field="theme"/);
+  assert.doesNotMatch(ui, /<label>Role/);
+  assert.doesNotMatch(ui, /<label>Element/);
+  assert.doesNotMatch(ui, /Role default/);
+});
+
+test('a Stream Deck + XL slot opens an inspector instead of a class list', () => {
+  const ui = fs.readFileSync(path.join(__dirname, '..', 'public', 'surface-pages.js'), 'utf8');
+  assert.match(ui, /slot-inspector/);
+  assert.match(ui, /What it does/);
+  assert.doesNotMatch(ui, /\$\{esc\(ELEMENT\[b\.element\]/);
+});
