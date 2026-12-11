@@ -20,6 +20,18 @@
     centre: 0.02,
   };
 
+  // Plain names for the tolerance editor. The raw keys stay in the JSON.
+  const TOLERANCE_LABELS = {
+    whitePct: 'White chip ± %',
+    blackPct: 'Black / pedestal ± %',
+    caviPct: 'CaviBlack ± %',
+    crossingPct: 'Gamma crossing ± %',
+    rgbSpreadPct: 'RGB tracking spread, max − min %',
+    shadingPct: 'White-field tilt ± %',
+    vectorBox: 'Vector box size (Pb and Pr)',
+    centre: 'Vector distance from centre',
+  };
+
   const STEPS = {
     'S-W3': {
       title: 'White shading',
@@ -233,18 +245,29 @@
     const onMatch = stepId === 'S-W10' || stepId === 'S-W11';
     const list = stepId === 'S-W10' ? others(session) : session.cameras;
     const cam = currentCamera(session);
+    const refIndex = Math.max(0, session.cameras.findIndex((c) => c.id === session.referenceId));
     return {
       stepId,
       title: step ? step.title : 'Finished',
       index: session.stepIndex,
       count: session.order.length,
       camera: cam,
-      cameraIndex: onMatch ? session.matchIndex : 0,
-      cameraCount: onMatch ? Math.max(list.length, 1) : 1,
+      cameraIndex: onMatch ? session.matchIndex : refIndex,
+      cameraCount: onMatch ? list.length : session.cameras.length,
       reference: session.cameras.find((c) => c.id === session.referenceId) || null,
       matching: stepId === 'S-W10',
       finished: !stepId,
     };
+  }
+
+  function matchBoard(session) {
+    const id = currentStepId(session);
+    if (id !== 'S-W10' && id !== 'S-W11') return [];
+    const list = id === 'S-W10' ? others(session) : session.cameras;
+    return list.map((c) => {
+      const row = session.results[`${id}:${c.id}`];
+      return { id: c.id, name: c.name, result: row ? row.result : 'open' };
+    });
   }
 
   function record(session, result, measures) {
@@ -296,6 +319,12 @@
   function go(session, action, measures) {
     if (!session || session.version !== VERSION) throw Object.assign(new Error('No lineup session'), { status: 400 });
     if (action === 'back') return retreat(session);
+    const stepId = currentStepId(session);
+    // Nothing to match: do not invent a pass for a camera that is not there.
+    if ((action === 'next' || action === 'pass') && stepId === 'S-W10' && !others(session).length) {
+      record(session, 'skipped', measures || null);
+      return advance(session);
+    }
     if (action === 'skip') { record(session, 'skipped', measures || null); return advance(session); }
     if (action === 'fail') { record(session, 'failed', measures || null); return advance(session); }
     if (action === 'next' || action === 'pass') { record(session, 'passed', measures || null); return advance(session); }
@@ -354,7 +383,7 @@
     };
     if (stepId === 'S-W3') return { ...base, vgain: 10, filter: 1 };
     if (stepId === 'S-W4') return { ...base, filter: 0, targetPct: white };
-    if (stepId === 'S-W5') return { ...base, targetPct: white };
+    if (stepId === 'S-W5') return { ...base, filter: 0, targetPct: white };
     if (stepId === 'S-W6') return { ...base, xform: 1, vLo: 0, vHi: 0.10, targetPct: 0 };
     if (stepId === 'S-W7') return { ...base, targetPct: white };
     if (stepId === 'S-W8') return { ...base, targetPct: session.crossing };
@@ -378,20 +407,30 @@
   const ALL_TILES = ['pic', 'wfm', 'parade', 'vec', 'ltng'];
 
   function layoutFor(stepId, cols) {
-    const ids = TILES[stepId] || ['pic', 'wfm'];
+    const prescribed = TILES[stepId] || ['pic', 'wfm'];
     const wide = Math.max(2, cols | 0);
     const items = [];
-    if (wide >= 12 && ids.length === 2) {
+    const place = (id, x, y, w, h) => items.push({ id, x, y, w, h, closed: false });
+    // Steps that do not list the picture still keep it, so a sample box has somewhere to sit.
+    if (!prescribed.includes('pic') && wide >= 8) {
+      const scopes = prescribed;
+      const scopeH = 14;
+      const w = Math.floor(wide / scopes.length);
+      scopes.forEach((id, i) => place(id, i * w, 0, i === scopes.length - 1 ? wide - w * (scopes.length - 1) : w, scopeH));
+      place('pic', 0, scopeH, wide, 10);
+    } else if (wide >= 12 && prescribed.length === 2) {
       const w = Math.ceil(wide / 2);
-      items.push({ id: ids[0], x: 0, y: 0, w, h: 18, closed: false });
-      items.push({ id: ids[1], x: w, y: 0, w: wide - w, h: 18, closed: false });
-    } else if (wide >= 12 && ids.length === 3) {
+      place(prescribed[0], 0, 0, w, 18);
+      place(prescribed[1], w, 0, wide - w, 18);
+    } else if (wide >= 12 && prescribed.length === 3) {
       const w = Math.floor(wide / 3);
-      ids.forEach((id, i) => items.push({ id, x: i * w, y: 0, w: i === ids.length - 1 ? wide - w * (ids.length - 1) : w, h: 18, closed: false }));
+      prescribed.forEach((id, i) => place(id, i * w, 0, i === prescribed.length - 1 ? wide - w * (prescribed.length - 1) : w, 18));
     } else {
-      ids.forEach((id, i) => items.push({ id, x: 0, y: i * 12, w: wide, h: 12, closed: false }));
+      const ids = prescribed.includes('pic') ? prescribed : prescribed.concat('pic');
+      ids.forEach((id, i) => place(id, 0, i * 12, wide, 12));
     }
-    for (const id of ALL_TILES) if (!ids.includes(id)) items.push({ id, x: 0, y: 0, w: Math.min(6, wide), h: 8, closed: true });
+    const open = new Set(items.map((t) => t.id));
+    for (const id of ALL_TILES) if (!open.has(id)) items.push({ id, x: 0, y: 0, w: Math.min(6, wide), h: 8, closed: true });
     return items;
   }
 
@@ -462,19 +501,19 @@
     };
   }
 
+  // readPixels row 0 is the top of the picture. The analyze pass writes source row 0
+  // (the top of the frame) into the bottom of the framebuffer, and readPixels returns that bottom first.
   function summarizeAnalysis(an, box, opts) {
     if (!an || !an.data || !an.w || !an.h || !box) return null;
     const x0 = Math.max(0, Math.min(an.w - 1, Math.floor(box.x * an.w)));
     const x1 = Math.max(x0 + 1, Math.min(an.w, Math.ceil((box.x + box.w) * an.w)));
-    const top = Math.max(0, Math.min(1, box.y));
-    const bot = Math.max(top, Math.min(1, box.y + box.h));
-    const b0 = Math.max(0, Math.min(an.h - 1, Math.floor((1 - bot) * an.h)));
-    const b1 = Math.max(b0 + 1, Math.min(an.h, Math.ceil((1 - top) * an.h)));
+    const y0 = Math.max(0, Math.min(an.h - 1, Math.floor(box.y * an.h)));
+    const y1 = Math.max(y0 + 1, Math.min(an.h, Math.ceil((box.y + box.h) * an.h)));
     const pixels = [];
-    for (let y = b0; y < b1; y++) {
+    for (let y = y0; y < y1; y++) {
       for (let x = x0; x < x1; x++) {
         const i = (y * an.w + x) * 4;
-        pixels.push({ y: an.data[i], cb: an.data[i + 1], cr: an.data[i + 2], u: (x + 0.5) / an.w, v: 1 - (y + 0.5) / an.h });
+        pixels.push({ y: an.data[i], cb: an.data[i + 1], cr: an.data[i + 2], u: (x + 0.5) / an.w, v: (y + 0.5) / an.h });
       }
     }
     return summarizePixels(pixels, opts);
@@ -513,6 +552,34 @@
     };
   }
 
+  function shadeDelta(sample) {
+    const flat = sample && sample.flat;
+    if (!flat) return null;
+    const diffs = [];
+    const push = (a, b) => { if (a != null && b != null) diffs.push(Math.abs(a - b)); };
+    push(flat.left, flat.right);
+    push(flat.top, flat.bottom);
+    push(flat.rLeft, flat.rRight);
+    push(flat.gLeft, flat.gRight);
+    push(flat.bLeft, flat.bRight);
+    return diffs.length ? Math.max(...diffs) : null;
+  }
+
+  function chipRow(session, chip, flags, tol, index) {
+    const gain = chip.gain || flags.gain || vectorGainFor(session.chart, true).gain;
+    const scaled = { pb: chip.pb * gain, pr: chip.pr * gain };
+    const near = nearestBar(scaled.pb, scaled.pr);
+    const inside = near && Math.abs(scaled.pb - near.pb) <= tol.vectorBox && Math.abs(scaled.pr - near.pr) <= tol.vectorBox;
+    const poor = session.chart === 'colorchecker';
+    return {
+      id: index === 0 ? 'vector' : `vector${index + 1}`,
+      label: poor ? 'Colour chip (ColorChecker)' : `Vector chip vs 75% ${near ? near.name : ''}`.trim(),
+      state: flags.noSignal ? 'cant-measure' : poor ? 'cant-measure' : (inside ? 'pass' : 'fail'),
+      reason: poor ? 'A ColorChecker is not a DSC box. Do not treat these patches as the boxes.' : '',
+      distance: near ? near.distance : null, box: tol.vectorBox, gain, preview: !!flags.preview, advisory: !!flags.preview,
+    };
+  }
+
   function judge(session, stats, flags) {
     const f = flags || {};
     const t = session.tolerances || DEFAULT_TOLERANCES;
@@ -523,11 +590,10 @@
     const black = stats && stats.black;
     const cavi = stats && stats.cavi;
     const gray = stats && stats.gray;
-    rows.push({ id: 'white', label: 'White chip', ...judgeLevel(white && white.pct, whiteTarget(session), t.whitePct, { ...base, ...(white ? {} : { pct: null }) }) });
-    if (!white) rows[rows.length - 1] = { id: 'white', label: 'White chip', ...judgeLevel(null, whiteTarget(session), t.whitePct, base) };
-    rows.push({ id: 'black', label: 'Black', ...judgeLevel(black && black.pct, 0, t.blackPct, base) });
-    if (session.chart === 'cdm') rows.push({ id: 'cavi', label: 'CaviBlack', ...judgeLevel(cavi && cavi.pct, 0, t.caviPct, base) });
-    rows.push({ id: 'crossing', label: 'Gray crossing', ...judgeLevel(gray && gray.pct, session.crossing, t.crossingPct, base) });
+    rows.push({ id: 'white', label: 'White chip', ...judgeLevel(white ? white.pct : null, whiteTarget(session), t.whitePct, base) });
+    rows.push({ id: 'black', label: 'Black', ...judgeLevel(black ? black.pct : null, 0, t.blackPct, base) });
+    if (session.chart === 'cdm') rows.push({ id: 'cavi', label: 'CaviBlack', ...judgeLevel(cavi ? cavi.pct : null, 0, t.caviPct, base) });
+    rows.push({ id: 'crossing', label: 'Gray crossing', ...judgeLevel(gray ? gray.pct : null, session.crossing, t.crossingPct, base) });
     if (f.noSignal || !gray) {
       rows.push({ id: 'rgb', label: 'RGB tracking', state: 'cant-measure', reason: f.noSignal ? 'NO SIGNAL' : 'No sample box', preview: !!f.preview });
     } else {
@@ -538,6 +604,19 @@
         note: f.preview ? 'H.264 preview. Good enough to line up a camera. Not a legal-gamut measurement.' : '',
       });
     }
+    if (stats && stats.shade) {
+      const delta = shadeDelta(stats.shade);
+      const tilted = delta != null && delta > t.shadingPct;
+      rows.push({
+        id: 'shade', label: 'Field flatness',
+        state: f.noSignal ? 'cant-measure' : delta == null ? 'cant-measure' : (tilted ? 'fail' : 'pass'),
+        pct: delta, target: 0, tolerance: t.shadingPct, preview: !!f.preview, advisory: !!f.preview,
+        reason: delta == null ? 'No sample box' : '',
+        note: tilted
+          ? 'The field is tilted. Use white shading or lens sawtooth on the CCU. This step does not turn those knobs.'
+          : 'Left to right and top to bottom on the white field.',
+      });
+    }
     if (stats && stats.centre) {
       const d = Math.hypot(stats.centre.pb, stats.centre.pr);
       rows.push({
@@ -546,23 +625,47 @@
         note: 'A hint. A small dot on centre is what you want at maximum gain.',
       });
     }
-    if (stats && stats.chip) {
-      const gain = (stats.gain || vectorGainFor(session.chart, true).gain);
-      const scaled = { pb: stats.chip.pb * gain, pr: stats.chip.pr * gain };
-      const near = nearestBar(scaled.pb, scaled.pr);
-      const inside = near && Math.abs(scaled.pb - near.pb) <= t.vectorBox && Math.abs(scaled.pr - near.pr) <= t.vectorBox;
-      const poor = session.chart === 'colorchecker';
-      rows.push({
-        id: 'vector', label: poor ? 'Colour chip (ColorChecker)' : `Vector chip vs 75% ${near ? near.name : ''}`.trim(),
-        state: f.noSignal ? 'cant-measure' : poor ? 'cant-measure' : (inside ? 'pass' : 'fail'),
-        reason: poor ? 'A ColorChecker is not a DSC box. Do not treat these patches as the boxes.' : '',
-        distance: near ? near.distance : null, box: t.vectorBox, gain, preview: !!f.preview, advisory: !!f.preview,
-      });
-    }
+    const chips = stats && Array.isArray(stats.chips) && stats.chips.length ? stats.chips : (stats && stats.chip ? [stats.chip] : []);
+    const gain = stats && stats.gain;
+    chips.forEach((chip, i) => rows.push(chipRow(session, { ...chip, gain: chip.gain || gain }, { ...f, gain }, t, i)));
     if (white && white.spread != null && white.spread > 8) {
-      rows.push({ id: 'glare', label: 'White chip evenness', state: 'fail', pct: white.spread, note: 'Check for glare. The white chip is spiky. This is not automatic chart recognition.' });
+      rows.push({ id: 'glare', label: 'Check for glare', state: 'fail', pct: white.spread, note: 'The white chip is spiky. Check for glare. This is not automatic chart recognition.' });
+    }
+    if (f.talent) {
+      for (const row of rows) {
+        if (row.state === 'pass' || row.state === 'fail') {
+          row.state = 'hint';
+          row.note = row.note || 'A hint only. On a person, pass or fail is your call.';
+        }
+      }
     }
     return rows;
+  }
+
+  // Pre-tick a checklist row only when Control Center actually reported the lineup value.
+  function ticksFromProposal(stepId, proposal) {
+    const rows = proposal && Array.isArray(proposal.rows) ? proposal.rows : [];
+    const by = {};
+    for (const r of rows) if (r && r.id) by[r.id] = r;
+    const known = (row) => !!(row && !row.manual && row.current != null && row.current !== '');
+    const off = (row) => known(row) && (row.current === false || row.current === 0 || row.current === '0' || /^off$/i.test(String(row.currentLabel || '')));
+    const knee = by.knee;
+    const kneeIsOff = known(knee) && (String(knee.current) === '0' || /^off$/i.test(String(knee.currentLabel || '')));
+    const autoKneeIsOff = known(knee) && !/auto/i.test(String(knee.currentLabel || ''));
+    const gainAtZero = known(by.gain) && by.gain.proposed != null && String(by.gain.current) === String(by.gain.proposed);
+    const pedAtZero = known(by.pedestal) && Number(by.pedestal.current) === 0;
+    const ticks = {};
+    if (stepId === 'S-W3' || stepId === 'S-W5') {
+      if (gainAtZero) ticks.gain0 = true;
+      if (off(by.autoIris)) ticks[stepId === 'S-W3' ? 'noAutoIris' : 'autoIris'] = true;
+    }
+    if (stepId === 'S-W5') {
+      if (kneeIsOff) ticks.knee = true;
+      if (autoKneeIsOff) ticks.autoKnee = true;
+      if (off(by.detail)) ticks.detail = true;
+    }
+    if (stepId === 'S-W6' && pedAtZero) ticks.pedestal = true;
+    return ticks;
   }
 
   function chartLabel(chart) {
@@ -643,9 +746,11 @@
       chartLabel: j.chartLabel || j.chart || '',
       standardLabel: j.standardLabel || j.standard || '',
       crossing: j.crossing,
+      tolerances: j.tolerances && typeof j.tolerances === 'object' ? j.tolerances : {},
       cameras: Array.isArray(j.cameras) ? j.cameras : [],
       steps: Array.isArray(j.steps) ? j.steps : [],
       note: j.note || '',
+      savedAt: j.savedAt || null,
     };
   }
 
@@ -670,8 +775,8 @@
   }
 
   const api = {
-    VERSION, CHARTS, PRESETS, FULL_STEPS, QUICK_STEPS, DEFAULT_TOLERANCES, STEPS, BAR75,
-    stepsFor, startSession, go, patchSession, progress, currentStepId, currentCamera, others,
+    VERSION, CHARTS, PRESETS, FULL_STEPS, QUICK_STEPS, DEFAULT_TOLERANCES, TOLERANCE_LABELS, STEPS, BAR75,
+    stepsFor, startSession, go, patchSession, progress, matchBoard, ticksFromProposal, currentStepId, currentCamera, others,
     whiteTarget, vectorGainFor, scopeSetup, layoutFor, levelsFromCodes, mvOf, summarizePixels, summarizeAnalysis,
     judge, judgeLevel, nearestBar, chartLabel, standardLabel, buildReport, readReport, scrub, instructionFor, normalizeSample,
   };

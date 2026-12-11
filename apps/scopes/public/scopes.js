@@ -583,6 +583,13 @@
       const matrix = st.matrixMode && st.matrixMode !== 'auto' ? st.matrixMode : '709';
       return window.LineupMath.summarizeAnalysis(an, box, { full: !!G.effFull, matrix });
     },
+    // The fitted picture inside the picture tile, in CSS pixels. Sample boxes use this, not the whole card.
+    pictureRect() {
+      const r = rects.pic; if (!r) return null;
+      const dpr = window.devicePixelRatio || 1;
+      const cb = ov.getBoundingClientRect();
+      return { left: cb.left + r[0] / dpr, top: cb.top + r[1] / dpr, width: r[2] / dpr, height: r[3] / dpr };
+    },
     canvas: () => glCanvas,
     redraw() { overlayDirty = true; dirty = true; applyOpts(); },
   };

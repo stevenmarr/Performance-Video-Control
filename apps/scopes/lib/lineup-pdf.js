@@ -92,6 +92,8 @@ function linesFromReport(report) {
     lines.push(`${s.title || s.stepId} - ${s.cameraName || s.cameraId || ''} - ${s.result || ''}`);
     if (s.at) lines.push(`  Time: ${typeof s.at === 'string' ? s.at : (s.at.local || s.at.iso || '')}`);
     const m = s.measures;
+    if (m && Array.isArray(m.ticks) && m.ticks.length) lines.push(`  Ticked: ${m.ticks.join('; ')}`);
+    if (m && m.iris) lines.push(`  Iris note: ${m.iris}`);
     if (m && Array.isArray(m.rows)) {
       for (const row of m.rows) {
         const num = row.pct == null ? '' : `${Number(row.pct).toFixed(2)}%`;
