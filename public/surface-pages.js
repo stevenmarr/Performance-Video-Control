@@ -21,6 +21,8 @@
   let confirmDelete = false;
   let confirmPush = false;
   let notice = '';
+  let catalog = { actions: [], operator: { metrics: [], states: [] } };
+  let slotQuery = '';
 
   const surfaces = () => (view && view.surfaces) || {};
   const byButton = (id) => buttons.find((b) => b.id === id);
@@ -219,6 +221,72 @@
     </div>`;
   }
 
+  function slotElement(slot) {
+    if (!slot) return 'button';
+    if (slot.kind === 'encoder') return 'encoder';
+    if (slot.kind === 'touch') return 'touch-segment';
+    return 'button';
+  }
+
+  function filteredActions() {
+    const q = slotQuery.trim().toLowerCase();
+    return (catalog.actions || []).filter((a) => !q || `${a.group || ''} ${a.label || ''}`.toLowerCase().includes(q)).slice(0, 48);
+  }
+
+  function inspectorHtml(surface, page) {
+    if (!surface || surface.id !== 'plusxl') return '';
+    if (!held) return '<aside class="xl-inspector" id="xlInspector"><h3>Slot</h3><p class="note">Select a key, a touch segment, or a dial. Then pick the system action. The edit goes live.</p></aside>';
+    const slot = occupant(page, held);
+    const button = slot && byButton(slot.buttonId);
+    const actions = filteredActions();
+    const groups = [];
+    for (const action of actions) {
+      let g = groups.find((x) => x.name === (action.group || 'System'));
+      if (!g) { g = { name: action.group || 'System', items: [] }; groups.push(g); }
+      g.items.push(action);
+    }
+    const list = groups.map((g) => `<section><h4>${esc(g.name)}</h4>${g.items.map((a) => `<button type="button" class="op-action" data-slot-act="${esc(a.id)}">${esc(a.label)}</button>`).join('')}</section>`).join('');
+    const display = (button && button.display) || {};
+    const gauge = display.gauge || {};
+    const readout = display.readout || {};
+    const metrics = (catalog.operator && catalog.operator.metrics) || [];
+    const metricOpts = (cur) => `<option value="">None</option>` + metrics.slice(0, 40).map((m) => `<option value="${esc(m.id)}"${m.id === cur ? ' selected' : ''}>${esc(m.group)} · ${esc(m.label)}</option>`).join('');
+    const where = held.kind === 'key' ? `Key row ${held.row + 1}, column ${held.col + 1}` : held.kind === 'encoder' ? `Dial column ${held.col + 1}` : `Touch column ${held.col + 1}`;
+    return `<aside class="xl-inspector" id="xlInspector" aria-label="Slot inspector">
+      <h3>${esc(where)}</h3>
+      <p class="note small">${button ? esc(button.name) : 'Empty slot.'} Edits apply on the deck immediately.</p>
+      <input id="xlSearch" type="search" placeholder="Search system actions" value="${esc(slotQuery)}" aria-label="Search system actions">
+      <div class="op-actions">${list || '<p class="note small">No matching action.</p>'}</div>
+      ${button ? `<label>Label<input id="xlLabel" value="${esc(button.text || '')}"></label>
+        <label>Gauge<select id="xlGauge">${metricOpts(gauge.variable || '')}</select></label>
+        <label>Gauge style<select id="xlGaugeStyle">
+          <option value="spectrum"${gauge.style === 'spectrum' ? ' selected' : ''}>Color spectrum</option>
+          <option value="bar"${!gauge.style || gauge.style === 'bar' ? ' selected' : ''}>Horizontal bar</option>
+          <option value="vbar"${gauge.style === 'vbar' ? ' selected' : ''}>Vertical bar</option>
+          <option value="arc"${gauge.style === 'arc' ? ' selected' : ''}>Arc</option>
+        </select></label>
+        <label>Readout<select id="xlRead">${metricOpts(readout.variable || '')}</select></label>
+        <label>Suffix<input id="xlSuffix" value="${esc(readout.suffix || '')}" placeholder="K, dB"></label>
+        ${held.kind === 'encoder' ? `<label class="chk"><input type="checkbox" id="xlStrip"> Show gauge on the touch strip</label>
+          <label>Step size<input id="xlStep" type="number" min="1" max="100" value="${esc(((button.actions && button.actions.turn && button.actions.turn[0] && button.actions.turn[0].options && button.actions.turn[0].options.delta) || 1))}"></label>` : ''}
+        <div class="bl-row">
+          <button type="button" class="btn mini" id="xlApplyLook">Apply look</button>
+          <button type="button" class="btn mini" data-copy-slot>Copy button</button>
+          <button type="button" class="btn mini" data-clear>Clear</button>
+        </div>` : '<p class="note small">Pick an action to fill this slot. Copy page stays on the page tools.</p>'}
+    </aside>`;
+  }
+
+  async function liveApply(page) {
+    try {
+      await api('POST', '/api/surfaces/apply', {
+        usb: page ? { pageId: page.id, surface: page.surface } : null,
+        companionPages: page ? [{ id: page.id, name: page.name, surface: page.surface }] : [],
+        existingCompanionPages: [],
+      });
+    } catch { /* the page is already saved */ }
+  }
+
   function syncPage() {
     const surface = surfaceOf();
     const matching = surface ? pagesFor(surface.id) : [];
@@ -280,8 +348,8 @@
     ${warnText ? `<p class="note small">${esc(warnText)}</p>` : ''}
     ${canPush && !slots ? '<p class="note small">This page has no buttons. Push will be refused.</p>' : ''}`;
     const board = surface ? (surface.id === 'plusxl'
-      ? `<div class="pages-board">${plusxlConsole(surface, page)}</div>
-      <p class="note small">Stream Deck + XL only. 36 keys, then the touch strip, then 6 dials. The list selects the same key or dial. A dial shows its button on turn left and turn right. Press is not stored on the page. Other deck models keep the plain grid. Page data is unchanged.</p>`
+      ? `<div class="pages-work"><div class="pages-board">${plusxlConsole(surface, page)}</div>${inspectorHtml(surface, page)}</div>
+      <p class="note small"><span class="live-pill">LIVE</span> Stream Deck + XL only. 36 keys, then the touch strip, then 6 dials. The list selects the same key or dial. A dial shows its button on turn left and turn right. Press is not stored on the page. Other deck models keep the plain grid. Page data is unchanged. Edits apply immediately.</p>`
       : `<div class="pages-board">${boardHtml(surface, page)}</div>
       <p class="note small">Built-in pages already on a deck stay on that stack. Row 1 is the top. On + XL, row 4 column 9 is the bottom-right key. Push sends this page.</p>`) : '';
     root.innerHTML = `<div class="pages-layout">
@@ -299,13 +367,14 @@
         </div>
       </aside>
       <div>
-        <div class="bl-head"><h2>${esc(heading)}</h2></div>
+        <div class="bl-head"><h2>${esc(heading)}</h2><span class="live-pill">LIVE ON DECK</span></div>
         <p class="note small">${esc(detail)}</p>
+        ${(surface && surface.id === 'plusxl') ? board : ''}
         ${controls}
         ${library}
         ${push}
         ${notice ? `<p class="note small" role="status">${esc(notice)}</p>` : ''}
-        ${board}
+        ${(surface && surface.id === 'plusxl') ? '' : board}
       </div>
     </div>`;
   }
@@ -408,14 +477,17 @@
     putSlot(slots, slot, button.id);
     const verb = from ? 'Moved' : 'Placed';
     await saveSlots(page, slots, `${verb} ${button.name} on ${slotLabel(slot)}.`);
+    await liveApply(page);
   }
 
   async function load() {
-    const [decks, pageView, lib] = await Promise.all([
+    const [decks, pageView, lib, cat] = await Promise.all([
       api('GET', '/api/decks'),
       api('GET', '/api/surface-pages'),
       api('GET', '/api/buttons'),
+      api('GET', '/api/buttons/catalog'),
     ]);
+    catalog = cat || catalog;
     view = decks;
     pages = (pageView && pageView.pages) || [];
     buttons = (lib && lib.buttons) || [];
@@ -588,6 +660,14 @@
       })());
       return;
     }
+    const slotAct = ev.target.closest('[data-slot-act]');
+    if (slotAct) {
+      const action = (catalog.actions || []).find((a) => a.id === slotAct.dataset.slotAct);
+      if (action) run(assignAction(action));
+      return;
+    }
+    if (ev.target.id === 'xlApplyLook') { run(applyLook()); return; }
+    if (ev.target.closest('[data-copy-slot]')) { run(copySlot()); return; }
     if (ev.target.closest('[data-clear]')) {
       const page = syncPage();
       if (!page || !held) return;
@@ -621,6 +701,101 @@
     }
     const filled = occupant(page, slot);
     if (filled) { held = slot; paint(); }
+  });
+
+  async function assignAction(action) {
+    const page = syncPage();
+    if (!page || !held) { notice = 'Select a slot first.'; paint(); return; }
+    const element = slotElement(held);
+    const event = element === 'encoder' ? 'turn' : element === 'touch-segment' ? 'touch' : 'press';
+    const options = {};
+    for (const field of action.options || []) if (field && field.id != null && field.value != null && field.value !== '') options[field.id] = field.value;
+    if (element === 'encoder' && options.delta == null) options.delta = 1;
+    const step = { action: action.id };
+    if (Object.keys(options).length) step.options = options;
+    const made = await api('POST', '/api/buttons', {
+      name: `${action.group ? `${action.group} ` : ''}${action.label || 'Button'}`.trim().slice(0, 60),
+      role: action.role || 'toggle',
+      element,
+      text: action.text || action.label || '',
+      title: action.group || '',
+      actions: { [event]: [step] },
+      feedbacks: [],
+      display: {},
+    });
+    buttons.push(made);
+    await place(made.id, held, null);
+  }
+
+  async function applyLook() {
+    const page = syncPage();
+    const slot = page && occupant(page, held);
+    const button = slot && byButton(slot.buttonId);
+    if (!button) return;
+    const text = (root.querySelector('#xlLabel') || {}).value;
+    const gaugeId = (root.querySelector('#xlGauge') || {}).value;
+    const gaugeStyle = (root.querySelector('#xlGaugeStyle') || {}).value || 'bar';
+    const readId = (root.querySelector('#xlRead') || {}).value;
+    const suffix = (root.querySelector('#xlSuffix') || {}).value || '';
+    const display = {};
+    if (gaugeId) display.gauge = { variable: gaugeId, style: gaugeStyle };
+    if (readId) display.readout = { variable: readId, suffix };
+    const patch = { text, display };
+    if (held && held.kind === 'encoder') {
+      const step = Number((root.querySelector('#xlStep') || {}).value) || 1;
+      const actions = JSON.parse(JSON.stringify(button.actions || {}));
+      if (actions.turn && actions.turn[0]) actions.turn[0].options = { ...(actions.turn[0].options || {}), delta: step };
+      patch.actions = actions;
+    }
+    const saved = await api('PUT', `/api/buttons/${button.id}`, { ...button, ...patch });
+    buttons = buttons.map((b) => (b.id === saved.id ? saved : b));
+    previews.delete(saved.id);
+    const link = held && held.kind === 'encoder' && root.querySelector('#xlStrip') && root.querySelector('#xlStrip').checked;
+    if (link) {
+      const strip = await api('POST', '/api/buttons', {
+        name: `${saved.name} strip`.slice(0, 60),
+        role: 'info',
+        element: 'touch-segment',
+        text: saved.text || saved.name,
+        title: saved.title || '',
+        actions: {},
+        display: saved.display || display,
+      });
+      buttons.push(strip);
+      const slots = slotsOf(page);
+      putSlot(slots, { kind: 'touch', col: held.col }, strip.id);
+      await saveSlots(page, slots, `Gauge on the touch strip under dial ${held.col + 1}.`);
+    } else {
+      notice = 'Look updated.';
+      await fillPreviews();
+      paint();
+    }
+    await liveApply(page);
+  }
+
+  async function copySlot() {
+    const page = syncPage();
+    const slot = page && occupant(page, held);
+    if (!slot) return;
+    const copy = await api('POST', `/api/buttons/${slot.buttonId}/duplicate`);
+    buttons.push(copy);
+    await place(copy.id, held, null);
+    notice = `Copied “${copy.name}” onto this slot. Other pages keep the original.`;
+    paint();
+  }
+
+  root.addEventListener('input', (ev) => {
+    if (ev.target.id !== 'xlSearch') return;
+    slotQuery = ev.target.value;
+    const box = root.querySelector('#xlInspector .op-actions');
+    if (!box) return;
+    const groups = [];
+    for (const action of filteredActions()) {
+      let g = groups.find((x) => x.name === (action.group || 'System'));
+      if (!g) { g = { name: action.group || 'System', items: [] }; groups.push(g); }
+      g.items.push(action);
+    }
+    box.innerHTML = groups.map((g) => `<section><h4>${esc(g.name)}</h4>${g.items.map((a) => `<button type="button" class="op-action" data-slot-act="${esc(a.id)}">${esc(a.label)}</button>`).join('')}</section>`).join('') || '<p class="note small">No matching action.</p>';
   });
 
   root.addEventListener('keydown', (ev) => {

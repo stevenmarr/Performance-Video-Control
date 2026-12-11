@@ -97,5 +97,7 @@ test('the pages screen assigns through the surface-page routes and does not push
   assert.doesNotMatch(ui, /\/api\/decks\/press/);
   assert.doesNotMatch(ui, /\/v1\/deploy/);
   assert.match(ui, /surface-pages\.json|\/api\/surface-pages/);
-  assert.doesNotMatch(ui, /api\('POST', '\/api\/buttons'/);
+  // A selected + XL slot can mint a library button from a system action. Placement is still a surface-page write.
+  assert.match(ui, /api\('POST', '\/api\/buttons'/);
+  assert.match(ui, /\/api\/surfaces\/apply/);
 });
