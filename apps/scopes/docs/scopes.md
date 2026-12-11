@@ -41,7 +41,7 @@ Details: [decklink-ingest.md](decklink-ingest.md). Legacy NDI: [ndi-ingest.md](n
 | DECODE | AUTO, WEBCODECS, MSE, or JPEG (camera snapshots from this app, not Control Center). |
 | ⚙ INPUTS | Add, edit, or remove cameras (name, host, stream, path, ports, login). Optional import from a Control Center URL. Test folder and a custom file on this Mac or an `rtsp://` URL. |
 | ⤢ WINDOW | Opens `/scopes.html` on this app. |
-| LINEUP | Camera lineup wizard. Quick or full. It does not live in Control Center. See [lineup-wizard.md](lineup-wizard.md). |
+| LINEUP | Camera lineup wizard. Quick or full. It does not live in Control Center. The H.264 preview chip stays on; the numbers are a lineup aid. See [lineup-wizard.md](lineup-wizard.md). |
 
 **False colour (ARRI style; % of the legal or full range):** purple below 2.5 %, blue 2.5–4 %,
 green 38–42 %, pink 52–56 %, yellow 97–99 %, red 99 % and above, grey otherwise.

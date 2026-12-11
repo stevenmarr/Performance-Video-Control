@@ -68,6 +68,8 @@ test('match walks the other cameras and never offers a scene-file copy', () => {
   const text = fs.readFileSync(path.join(__dirname, '../public/lineup.js'), 'utf8');
   assert.doesNotMatch(text, /paintLoad|copy scene file from|scene file onto/i);
   assert.match(text, /Do not copy scene files/);
+  assert.match(text, /drawImage\(ui\.freeze, 0, 0/);
+  assert.match(text, /'screen'/);
   assert.equal(L.buildReport(s).copySceneFiles, false);
 });
 
@@ -123,6 +125,7 @@ test('a report is version 1, drops an address, and still reads with an unknown f
   assert.equal(read.showName, 'Sunday');
   assert.equal(read.steps[0].result, 'skipped');
   assert.equal(read.futureKnob, undefined);
+  assert.equal(read.tolerances.whitePct, 1);
   const pdf = pdfFromReport(clean);
   assert.equal(pdf.slice(0, 4).toString(), '%PDF');
   assert.match(pdf.toString('utf8'), /Sunday/);
@@ -131,7 +134,7 @@ test('a report is version 1, drops an address, and still reads with an unknown f
 test('layouts put the step tiles on the dock and close the others', () => {
   const lay = L.layoutFor('S-W8', 24);
   const open = lay.filter((t) => !t.closed).map((t) => t.id);
-  assert.deepEqual(open, ['ltng', 'wfm']);
+  assert.deepEqual(open, ['ltng', 'wfm', 'pic']);
   assert.equal(L.scopeSetup('S-W6', session()).vHi, 0.10);
   assert.equal(L.scopeSetup('S-W7', session({ standard: 'headroom' })).targetPct, 90);
 });
@@ -259,4 +262,97 @@ test('confirm false does not write, and confirm true posts the existing op', asy
   assert.match(hits.filter((h) => h.url === '/api/sys/ptz/cmd/op')[0].raw, /kneeMode/);
   if (typeof ccServer.closeAllConnections === 'function') ccServer.closeAllConnections();
   await new Promise((resolve) => ccServer.close(resolve));
+});
+
+test('a sample box at the top of the picture reads the top row of the analysis buffer', () => {
+  const w = 4; const h = 4; const data = new Uint8Array(w * h * 4);
+  for (let x = 0; x < w; x++) {
+    const top = x * 4; data[top] = 235; data[top + 1] = 128; data[top + 2] = 128;
+    const bot = ((h - 1) * w + x) * 4; data[bot] = 16; data[bot + 1] = 128; data[bot + 2] = 128;
+  }
+  const hi = L.summarizeAnalysis({ data, w, h }, { x: 0, y: 0, w: 1, h: 0.25 }, { full: false, matrix: '709' });
+  const lo = L.summarizeAnalysis({ data, w, h }, { x: 0, y: 0.75, w: 1, h: 0.25 }, { full: false, matrix: '709' });
+  assert.ok(hi.pct > 90, `top box ${hi.pct}`);
+  assert.ok(lo.pct < 5, `bottom box ${lo.pct}`);
+});
+
+test('paint-extras layout stays flat, and black stays zoomed with low pass', () => {
+  assert.equal(L.scopeSetup('S-W5', session()).filter, 0);
+  assert.equal(L.scopeSetup('S-W6', session()).filter, 1);
+  assert.equal(L.scopeSetup('S-W6', session()).vHi, 0.10);
+  assert.equal(L.scopeSetup('S-W3', session()).vgain, 10);
+});
+
+test('a one-camera lineup skips match instead of passing a camera that is not there', () => {
+  const s = session({ cameras: [{ id: 'a', name: 'Only' }], referenceId: 'a', preset: 'quick' });
+  while (L.currentStepId(s) !== 'S-W10') L.go(s, 'next');
+  assert.equal(L.matchBoard(s).length, 0);
+  L.go(s, 'next');
+  assert.equal(L.currentStepId(s), 'S-W11');
+  assert.equal(s.results['S-W10:'].result, 'skipped');
+});
+
+test('match lists the other cameras and keeps a pass when you move to the next one', () => {
+  const s = session({
+    cameras: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }, { id: 'c', name: 'C' }],
+    referenceId: 'a', preset: 'quick',
+  });
+  while (L.currentStepId(s) !== 'S-W10') L.go(s, 'next');
+  assert.deepEqual(L.matchBoard(s).map((c) => c.result), ['open', 'open']);
+  L.go(s, 'fail');
+  assert.equal(L.currentCamera(s).id, 'c');
+  assert.deepEqual(L.matchBoard(s).map((c) => [c.name, c.result]), [['B', 'failed'], ['C', 'open']]);
+  assert.equal(L.progress(s).cameraIndex, 1);
+  assert.equal(L.progress(s).cameraCount, 2);
+});
+
+test('white shading passes a flat field near centre and fails a tilt', () => {
+  const flat = { pct: 80, pb: 0.004, pr: 0.004, flat: { left: 80, right: 80.4, top: 79.8, bottom: 80.1, rLeft: 80, rRight: 80.2, gLeft: 80, gRight: 80, bLeft: 80, bRight: 80.3 } };
+  const tilt = { pct: 80, pb: 0.08, pr: 0.08, flat: { left: 70, right: 92, top: 80, bottom: 80, rLeft: 70, rRight: 92, gLeft: 80, gRight: 80, bLeft: 80, bRight: 80 } };
+  const ok = L.judge(session(), { shade: flat, centre: flat }, { preview: true });
+  assert.equal(ok.find((r) => r.id === 'shade').state, 'pass');
+  assert.equal(ok.find((r) => r.id === 'centre').state, 'pass');
+  const bad = L.judge(session(), { shade: tilt, centre: tilt }, { preview: true });
+  assert.equal(bad.find((r) => r.id === 'shade').state, 'fail');
+  assert.match(bad.find((r) => r.id === 'shade').note, /CCU/);
+  assert.equal(bad.find((r) => r.id === 'centre').state, 'fail');
+});
+
+test('talent numbers are hints, and a second colour chip is judged on its own', () => {
+  const legal = (pct) => ({ y: 16 + 219 * (pct / 100), cb: 128, cr: 128 });
+  const white = L.summarizePixels([legal(100)], { full: false, matrix: '709' });
+  const talent = L.judge(session(), { white }, { preview: true, talent: true, range: 'legal' });
+  assert.equal(talent.find((r) => r.id === 'white').state, 'hint');
+  const y = 0.2126 * 0.75;
+  const inside = { pb: ((0 - y) / 1.8556) / 1.875, pr: ((0.75 - y) / 1.5748) / 1.875 };
+  const outside = { pb: 0.2, pr: 0.2 };
+  const rows = L.judge(session({ chart: 'cdm' }), { chips: [inside, outside], gain: 1.875 }, { preview: true });
+  assert.equal(rows.find((r) => r.id === 'vector').state, 'pass');
+  assert.equal(rows.find((r) => r.id === 'vector2').state, 'fail');
+});
+
+test('Control Center values pre-tick only the rows that already match the lineup', () => {
+  const catalog = { ops: [
+    { id: 'kneeMode', options: [['0', 'OFF'], ['1', 'MANUAL'], ['2', 'AUTO']] },
+    { id: 'detail', type: 'toggle' },
+    { id: 'gain', options: [['08', '0dB'], ['0A', '6dB']] },
+    { id: 'irisMode', type: 'toggle' },
+    { id: 'masterPed', type: 'range' },
+  ]};
+  const lined = cc.proposals({ values: { kneeMode: '0', detail: false, gain: '08', irisMode: false, masterPed: 0 } }, catalog);
+  assert.deepEqual(L.ticksFromProposal('S-W5', lined), {
+    knee: true, autoKnee: true, detail: true, gain0: true, autoIris: true,
+  });
+  assert.deepEqual(L.ticksFromProposal('S-W3', lined), { gain0: true, noAutoIris: true });
+  assert.deepEqual(L.ticksFromProposal('S-W6', lined), { pedestal: true });
+  const auto = cc.proposals({ values: { kneeMode: '2', detail: true, gain: '0A', irisMode: true, masterPed: 12 } }, catalog);
+  assert.deepEqual(L.ticksFromProposal('S-W5', auto), {});
+  const manual = cc.proposals({ values: { kneeMode: '1', detail: false, gain: '08', irisMode: false, masterPed: 0 } }, catalog);
+  const mid = L.ticksFromProposal('S-W5', manual);
+  assert.equal(mid.knee, undefined);
+  assert.equal(mid.autoKnee, true);
+  for (const key of Object.keys(L.DEFAULT_TOLERANCES)) {
+    assert.equal(typeof L.TOLERANCE_LABELS[key], 'string');
+    assert.notEqual(L.TOLERANCE_LABELS[key], key);
+  }
 });

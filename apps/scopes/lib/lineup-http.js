@@ -104,7 +104,7 @@ function createLineup({ cfg, save, dataDir, log = () => {} }) {
     }
     if (req.method === 'GET' && url.pathname === '/api/scopes/lineup/reports') {
       let names = [];
-      try { names = fs.readdirSync(dir()).filter((n) => /\.(json|pdf)$/.test(n)).sort(); } catch { names = []; }
+      try { names = fs.readdirSync(dir()).filter((n) => /\.(json|pdf)$/.test(n)).sort().reverse(); } catch { names = []; }
       send(res, 200, { folder: dir(), reports: names });
       return true;
     }
