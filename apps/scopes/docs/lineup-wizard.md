@@ -16,9 +16,16 @@ The **H.264 preview** chip stays on. Pass and fail numbers are a lineup aid, not
 **Full:** white shading (you can skip it), light and frame the chart, then the same steps as Quick,
 plus gray tracking and the matrix.
 
-Each step puts the scopes where that step needs them. **RESET STEP LAYOUT** puts that layout back
+Each step puts the scopes where that step needs them. The picture stays open as well, so you can
+drop a sample box even when the step's scopes are the parade, the Diamond, or the vectorscope.
+**RESET STEP LAYOUT** puts that layout back
 if you moved a tile. You can change the reference camera, the crossing (50% to 60%) and the
 tolerances while a session is open. The tolerances are starting points, not a factory limit.
+**SAVE AS MY STARTING POINTS** keeps them for the next lineup on this Mac.
+
+The step panel shows which camera you are on (`1 of 2`) and, on the match and talent steps, which
+cameras are still open. Ticks stay put while the numbers update. On a person, the numbers are hints.
+Pass or fail there is your tick, not a skin percentage.
 
 ## Charts and targets
 
@@ -27,9 +34,10 @@ tolerances while a session is open. The tolerances are starting points, not a fa
 - ColorChecker. The sheet says it is a poor fit. You tick the box before the session starts. Macbeth patches are not treated as DSC boxes.
 
 White is either HD legal (100% = 700 mV) or 90% so the camera stays out of auto knee.
-The match step freezes the reference traces. That freeze is a stand-in until STORE REFERENCE / COMPARE
-is in. The panel says so. **Do not copy scene files.** The wizard will not send a scene-file, LUT or
-paint-preset copy, even if Control Center has one.
+The match step freezes the reference traces and lays them on the live traces (black in the freeze
+drops out, so you see both). **SPLIT** shows the reference on the right half. That freeze is a
+stand-in until STORE REFERENCE / COMPARE is in. The panel says so. **Do not copy scene files.** The
+wizard will not send a scene-file, LUT or paint-preset copy, even if Control Center has one.
 
 ## Keys
 
@@ -53,8 +61,8 @@ They do nothing when no lineup is open.
 
 The file name is the date, the time, and the show name if you typed one.
 **SHOW THE FOLDER** opens that folder on a Mac. Timestamps are the Mac's local time, and the JSON
-also keeps an ISO time with the offset. A saved report can be opened as a summary. It does not
-restart a live session. Passwords, keys and addresses are left out.
+also keeps an ISO time with the offset. **OPEN A SAVED REPORT** on the start sheet shows a past
+lineup as a summary. It does not restart a live session. Passwords, keys and addresses are left out.
 
 ## Control Center
 
@@ -86,6 +94,18 @@ Do not add a page for the Mini, the original 15-key, or the Neo.
 
 **TourBox.** Not mapped in this build. The three addresses above are the hook for a later mapping
 on the TourBox page. This build does not add a second TourBox driver.
+
+## What it costs
+
+The wizard does not open a second video path. It uses the picture the scopes are already drawing.
+
+| Work | Cost |
+|---|---|
+| Step panel, ticks, target line, sample boxes | Drawn on the overlay that is already there |
+| Freeze | One still of the current scope picture, drawn on that same overlay |
+| Live numbers | One read of the analysis picture, about twice a second, only while a lineup is open and a sample box is down |
+| Report | Written when you press SAVE REPORT, not on every frame |
+| Control Center | Only when you press READ or confirm APPLY |
 
 ## What this does not do
 

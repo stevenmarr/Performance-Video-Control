@@ -1,294 +1,253 @@
 'use strict';
-// BUTTONS, inside SURFACES. A button is a label, a color, and an action.
-// Role and element stay on the saved record so older pages still load.
-// The operator never picks a button class.
+// BUTTONS. Pick what the button does, then set the label, color, feedback, gauge, and readout.
+// Role and element stay on the saved record. They are not a step in the editor.
 (() => {
   const root = document.querySelector('#buttonRoot');
   if (!root || !window.CC) return;
   const { api, toast, run, esc } = window.CC;
-  const CONTROL_LABEL = { button: 'Key', encoder: 'Dial', 'touch-segment': 'Touch strip' };
-  const EVENT_LABEL = { press: 'Press', release: 'Release', hold: 'Hold', turn: 'Turn', push: 'Push', touch: 'Touch' };
-  const FLAG_LABEL = { onProgram: 'On air', onPreview: 'Preview', transition: 'Transition', shift: 'Shift', bankOn: 'Bank', held: 'Held' };
-  const SEED = {
-    program: [{ when: 'onProgram', style: { bgcolor: '#ff2d2d', color: '#ffffff' } }],
-    preview: [{ when: 'onPreview', style: { bgcolor: '#3DDC84', color: '#06210f' } }],
-    hot: [{ when: 'transition', style: { bgcolor: '#ff6b6b' } }],
-    shift: [{ when: 'shift', style: { bgcolor: '#E0B030', color: '#1a1404' } }],
-  };
-  const TEMPLATES = [
-    { name: 'Program', role: 'program', text: '$(atem:name)', label: 'Program source' },
-    { name: 'Preview', role: 'preview', text: '$(atem:name)', label: 'Preview source' },
-    { name: 'CUT', role: 'hot', text: 'CUT', label: 'Cut', actions: { press: [{ action: 'atem.cut' }] } },
-    { name: 'TRANS', role: 'hot', text: 'TRANS', label: 'Auto', actions: { press: [{ action: 'atem.auto' }] } },
-    { name: 'Shift', role: 'shift', text: 'SHIFT', label: 'Shift' },
-    { name: 'Memory', role: 'memory', text: 'MEM', label: 'Memory' },
-    { name: 'Macro', role: 'macro', text: 'MACRO', label: 'Macro' },
+  const EFFECTS = [
+    { id: 'background', label: 'Background' },
+    { id: 'border', label: 'Border / tally' },
+    { id: 'text', label: 'Text' },
+    { id: 'icon', label: 'Icon' },
   ];
-  const FIRST = ['Macros', 'Blackmagic ATEM', 'Analog Way Aquilon RS6', 'Barco Event Master', 'PixelHue', 'Panasonic PTZ', 'Blackmagic Videohub', 'Pixera', 'Millumin', 'Page'];
+  const GAUGES = [
+    { id: 'spectrum', label: 'Color spectrum' },
+    { id: 'bar', label: 'Horizontal bar' },
+    { id: 'vbar', label: 'Vertical bar' },
+    { id: 'arc', label: 'Arc' },
+  ];
 
-  let catalog = { actions: [], roles: ['program', 'preview', 'hot', 'shift', 'memory', 'macro', 'nav', 'tab', 'info', 'toggle'], elements: ['button', 'encoder', 'touch-segment'], events: { button: ['press', 'release', 'hold'], encoder: ['turn', 'push'], 'touch-segment': ['touch'] }, flags: ['onProgram', 'onPreview', 'transition', 'shift', 'bankOn', 'held'] };
+  let catalog = { actions: [], operator: { systems: [], metrics: [], states: [] }, flags: ['onProgram', 'onPreview', 'transition', 'shift', 'bankOn', 'held'] };
   let buttons = [];
   let selected = '';
   let flags = {};
+  let sim = {};
+  let query = '';
   let confirmDelete = false;
-  let actionQuery = '';
+  let advanced = false;
 
-  const same = (a, b) => JSON.stringify(a || []) === JSON.stringify(b || []);
   const byId = (id) => buttons.find((b) => b.id === id);
-  const eventsOf = (element) => (catalog.events && catalog.events[element]) || [];
+  const metrics = () => (catalog.operator && catalog.operator.metrics) || [];
+  const states = () => (catalog.operator && catalog.operator.states) || [];
+  const metricOf = (id) => metrics().find((m) => m.id === id);
 
-  function humanize(s) {
-    return String(s || '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[._-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+  function matches(action) {
+    const q = query.trim().toLowerCase();
+    if (!q) return true;
+    return `${action.group || ''} ${action.label || ''} ${action.text || ''}`.toLowerCase().includes(q);
   }
 
-  function plainAction(action) {
-    const label = String((action && action.label) || '').trim();
-    if (!label || label === action.id) return humanize(String(action.id || '').split('.').pop());
-    if (label === label.toLowerCase()) return label.charAt(0).toUpperCase() + label.slice(1);
-    return label;
+  function groupedActions() {
+    const groups = [];
+    for (const action of catalog.actions || []) {
+      if (!matches(action)) continue;
+      let g = groups.find((x) => x.name === (action.group || 'System'));
+      if (!g) { g = { name: action.group || 'System', items: [] }; groups.push(g); }
+      if (g.items.length < 12) g.items.push(action);
+    }
+    return groups.slice(0, 14);
   }
 
-  function groupOf(action) {
-    const id = String((action && action.id) || '');
-    if (/macro/i.test(id) || /macro/i.test(action && action.label)) return 'Macros';
-    if (action.group === 'Page' || id.startsWith('nav.')) return 'Page';
-    return action.group || 'Other';
-  }
-
-  function primaryEvent(button) {
-    if (button.element === 'encoder') return 'turn';
-    if (button.element === 'touch-segment') return 'touch';
-    return 'press';
-  }
-
-  function primaryActionId(button) {
-    const list = (button.actions && button.actions[primaryEvent(button)]) || [];
-    return (list[0] && list[0].action) || '';
-  }
-
-  function roleFor(id, fallback) {
-    const a = String(id || '');
-    if (a === 'atem.cut' || a === 'atem.auto') return 'hot';
-    if (a === 'atem.shift' || a.endsWith('.shift')) return 'shift';
-    if (a.startsWith('nav.')) return 'nav';
-    if (/macro/i.test(a)) return 'macro';
-    if (/memory|preset|recall/i.test(a)) return 'memory';
-    if (/preview|pvw/i.test(a)) return 'preview';
-    if (/program|pgm/i.test(a)) return 'program';
-    return fallback && catalog.roles.includes(fallback) ? fallback : 'toggle';
-  }
-
-  function summary(button) {
-    const id = primaryActionId(button);
-    const action = catalog.actions.find((a) => a.id === id);
-    if (action) return plainAction(action);
-    return CONTROL_LABEL[button.element] || 'Key';
-  }
-
-  function draftFrom(template) {
-    const role = template.role;
+  function draftFrom(action) {
+    const role = action.role || 'toggle';
+    const element = action.element || 'button';
+    const event = action.event || 'press';
+    const options = {};
+    for (const field of action.options || []) if (field && field.id != null && field.value != null && field.value !== '') options[field.id] = field.value;
+    const step = { action: action.id };
+    if (Object.keys(options).length) step.options = options;
     return {
-      name: template.label || template.name,
+      name: `${action.group ? `${action.group} ` : ''}${action.label || 'Button'}`.trim().slice(0, 60),
       role,
-      element: 'button',
-      text: template.text || '',
-      title: '',
+      element,
+      text: action.text || action.label || '',
+      title: action.group || '',
       caption: '',
       style: {},
       target: { mode: 'follow', system: '', instance: '' },
-      actions: template.actions || {},
-      feedbacks: (SEED[role] || []).map((f) => ({ when: f.when, style: { ...f.style } })),
-      template: template.name.toLowerCase(),
+      actions: { [event]: [step] },
+      feedbacks: [],
+      display: {},
     };
   }
 
-  function optionHtml(selectedId, query) {
-    const q = String(query || '').trim().toLowerCase();
-    const groups = new Map();
-    for (const action of catalog.actions) {
-      const name = groupOf(action);
-      const hay = `${name} ${plainAction(action)} ${action.id}`.toLowerCase();
-      if (q && !hay.includes(q) && action.id !== selectedId) continue;
-      if (!groups.has(name)) groups.set(name, []);
-      groups.get(name).push(action);
+  function primaryAction(button) {
+    const actions = button && button.actions || {};
+    for (const ev of ['press', 'turn', 'touch', 'hold', 'push', 'release']) {
+      const row = actions[ev] && actions[ev][0];
+      if (row && row.action) return { event: ev, ...row };
     }
-    const names = [...groups.keys()].sort((a, b) => {
-      const ia = FIRST.indexOf(a);
-      const ib = FIRST.indexOf(b);
-      if (ia < 0 && ib < 0) return a.localeCompare(b);
-      if (ia < 0) return 1;
-      if (ib < 0) return -1;
-      return ia - ib;
-    });
-    const empty = `<option value=""${!selectedId ? ' selected' : ''}>Nothing yet</option>`;
-    return empty + names.map((name) => `<optgroup label="${esc(name)}">${groups.get(name).map((a) => `<option value="${esc(a.id)}"${a.id === selectedId ? ' selected' : ''} title="${esc(a.id)}">${esc(plainAction(a))}</option>`).join('')}</optgroup>`).join('');
+    return null;
+  }
+
+  function actionTitle(id) {
+    const hit = (catalog.actions || []).find((a) => a.id === id);
+    if (!hit) return 'Custom action';
+    return `${hit.group} · ${hit.label}`;
   }
 
   function paintList() {
     const list = root.querySelector('#blList');
     if (!list) return;
-    if (!buttons.length) {
-      list.innerHTML = '<p class="note">No buttons yet. Start with Program source or Cut.</p>';
-      return;
-    }
-    const groups = new Map();
-    for (const button of buttons) {
-      const id = primaryActionId(button);
-      const action = catalog.actions.find((a) => a.id === id);
-      const name = action ? groupOf(action) : 'No action yet';
-      if (!groups.has(name)) groups.set(name, []);
-      groups.get(name).push(button);
-    }
-    const names = [...groups.keys()].sort((a, b) => {
-      const ia = FIRST.indexOf(a);
-      const ib = FIRST.indexOf(b);
-      if (ia < 0 && ib < 0) return a.localeCompare(b);
-      if (ia < 0) return 1;
-      if (ib < 0) return -1;
-      return ia - ib;
-    });
-    list.innerHTML = names.map((name) => `<div class="bl-group"><div class="section-title">${esc(name)}</div>${groups.get(name).map((b) => `<button type="button" class="deck-page${b.id === selected ? ' on' : ''}" data-pick="${esc(b.id)}"><b>${esc(b.name)}</b><small>${esc(summary(b))}</small></button>`).join('')}</div>`).join('');
-  }
-
-  function actionBound(id) {
-    const hit = catalog.actions.find((a) => a.id === id);
-    return hit ? hit.bound : false;
+    list.innerHTML = buttons.length
+      ? buttons.map((b) => {
+        const hit = primaryAction(b);
+        const sub = hit ? actionTitle(hit.action) : 'Monitor';
+        return `<button type="button" class="deck-page${b.id === selected ? ' on' : ''}" data-pick="${esc(b.id)}"><b>${esc(b.name)}</b><small>${esc(sub)}</small></button>`;
+      }).join('')
+      : '<p class="note">No buttons yet. Pick an action on the right.</p>';
   }
 
   async function refreshPreview() {
     const box = root.querySelector('#blPreview');
     const button = byId(selected);
     if (!box || !button) return;
+    const vars = {};
+    const display = button.display || {};
+    for (const part of [display.gauge, display.readout]) {
+      if (!part || !part.variable) continue;
+      const known = metricOf(part.variable);
+      if (sim[part.variable] != null && sim[part.variable] !== '') vars[part.variable] = sim[part.variable];
+      else if (known && known.sample != null) vars[part.variable] = known.sample;
+    }
     try {
-      const pic = await api('POST', '/api/buttons/preview', { button, flags });
+      const pic = await api('POST', '/api/buttons/preview', { button, flags, vars });
       box.innerHTML = pic.svg || '';
     } catch (e) {
       box.textContent = e.message;
     }
   }
 
-  function paint() {
-    const button = byId(selected);
-    const starters = TEMPLATES.map((t) => `<button type="button" class="btn mini" data-new="${esc(t.name)}">${esc(t.label)}</button>`).join('');
-    const editor = button ? editorHtml(button) : '<p class="note">Select a button, or start a new one. Put it on a key from Page.</p>';
-    root.innerHTML = `<div class="btn-editor">
-      <aside class="btn-rail">
-        <div class="section-title">Start from</div>
-        <div class="btn-starters">${starters}</div>
-        <div id="blList" class="deck-pages"></div>
-      </aside>
-      <div class="deck-stage">${editor}</div>
-    </div>`;
-    paintList();
-    refreshPreview();
+  function metricOptions(current) {
+    const rows = metrics();
+    const groups = [];
+    for (const m of rows) {
+      let g = groups.find((x) => x.name === m.group);
+      if (!g) { g = { name: m.group || 'System', items: [] }; groups.push(g); }
+      g.items.push(m);
+    }
+    const blank = `<option value="">None</option>`;
+    return blank + groups.map((g) => `<optgroup label="${esc(g.name)}">${g.items.map((m) => `<option value="${esc(m.id)}"${m.id === current ? ' selected' : ''}>${esc(m.label)}</option>`).join('')}</optgroup>`).join('');
+  }
+
+  function stateOptions() {
+    const groups = [];
+    for (const s of states()) {
+      let g = groups.find((x) => x.name === (s.group || 'State'));
+      if (!g) { g = { name: s.group || 'State', items: [] }; groups.push(g); }
+      g.items.push(s);
+    }
+    return `<option value="">Add a state…</option>` + groups.map((g) => `<optgroup label="${esc(g.name)}">${g.items.map((s, i) => `<option value="${esc(s.id)}">${esc(s.label)}</option>`).join('')}</optgroup>`).join('');
   }
 
   function editorHtml(button) {
-    const controls = (catalog.elements || []).map((el) => `<option value="${esc(el)}"${el === button.element ? ' selected' : ''}>${esc(CONTROL_LABEL[el] || el)}</option>`).join('');
-    const style = button.style || {};
-    const barMode = style.bar === null ? 'none' : (typeof style.bar === 'string' && style.bar ? 'custom' : 'job');
-    const target = button.target || { mode: 'follow' };
-    const actionId = primaryActionId(button);
-    const flagBtns = (catalog.flags || []).map((f) => `<button type="button" class="btn mini${flags[f] ? ' on' : ''}" data-flag="${esc(f)}">${esc(FLAG_LABEL[f] || f)}</button>`).join('');
-    const events = eventsOf(button.element).map((ev) => eventHtml(button, ev)).join('');
-    const feedbacks = (button.feedbacks || []).map((f, i) => feedbackRow(f, i)).join('');
-    const unbound = [];
-    for (const ev of eventsOf(button.element)) {
-      for (const action of (button.actions && button.actions[ev]) || []) {
-        if (action.action && !actionBound(action.action)) unbound.push(action.action);
-      }
-    }
-    const bg = /^#[0-9a-fA-F]{6}$/.test(style.bgcolor || '') ? style.bgcolor : '#22262c';
-    const ink = /^#[0-9a-fA-F]{6}$/.test(style.color || '') ? style.color : '#f4f7fb';
+    const hit = primaryAction(button);
+    const display = button.display || {};
+    const gauge = display.gauge || {};
+    const readout = display.readout || {};
+    const knownGauge = metricOf(gauge.variable);
+    const flagBtns = (catalog.flags || []).map((f) => `<button type="button" class="btn mini${flags[f] ? ' on' : ''}" data-flag="${esc(f)}">${esc(f)}</button>`).join('');
+    const feedbacks = (button.feedbacks || []).map((f, i) => {
+      const effect = f.effect || (f.style && f.style.border && !f.style.bgcolor ? 'border' : f.text ? 'text' : f.icon ? 'icon' : 'background');
+      return `<div class="bl-fb${f.enabled === false ? ' off' : ''}" data-fb="${i}">
+        <button type="button" class="btn mini" data-fb-up="${i}" aria-label="Move up">↑</button>
+        <button type="button" class="btn mini" data-fb-down="${i}" aria-label="Move down">↓</button>
+        <label class="chk"><input type="checkbox" data-fb-on="${i}"${f.enabled === false ? '' : ' checked'}> On</label>
+        <b>${esc(f.when || f.variable || 'State')}</b>
+        <select data-fb-effect="${i}" aria-label="Visual effect">${EFFECTS.map((e) => `<option value="${e.id}"${e.id === effect ? ' selected' : ''}>${e.label}</option>`).join('')}</select>
+        <input data-fb-color="${i}" value="${esc((f.style && (f.style.bgcolor || f.style.border || f.style.color)) || '')}" placeholder="#ff2d2d" aria-label="Color">
+        <input data-fb-text="${i}" value="${esc(f.text || '')}" placeholder="Label" aria-label="Label override">
+        <button type="button" class="btn mini" data-fb-del="${i}">Remove</button>
+      </div>`;
+    }).join('');
+    const options = hit && hit.options ? Object.entries(hit.options).map(([k, v]) => `<label>${esc(k)}<input data-opt="${esc(k)}" value="${esc(v)}"></label>`).join('') : '';
+    const simVar = (gauge.variable || readout.variable || '');
+    const simVal = simVar && sim[simVar] != null ? sim[simVar] : '';
     return `<div class="bl-head">
         <h2>${esc(button.name)}</h2>
         <span class="spacer"></span>
         <button type="button" class="btn mini" id="blDup">Duplicate</button>
         <button type="button" class="btn mini danger" id="blDel">Delete</button>
       </div>
-      <p class="note" id="blAsk" ${confirmDelete ? '' : 'hidden'}>Delete ${esc(button.name)}? Keys that used it become empty. <button type="button" class="btn mini danger" id="blDelYes">Delete</button> <button type="button" class="btn mini" id="blDelNo">Cancel</button></p>
-      <div class="bl-work">
+      <p class="note" id="blAsk" ${confirmDelete ? '' : 'hidden'}>Delete ${esc(button.name)}? Slots that used it become empty. <button type="button" class="btn mini danger" id="blDelYes">Delete</button> <button type="button" class="btn mini" id="blDelNo">Cancel</button></p>
+      <div class="bl-preview-row">
+        <div id="blPreview" class="bl-preview" aria-label="Live preview"></div>
         <div>
-          <div id="blPreview" class="bl-preview" aria-label="Button preview"></div>
-          <p class="note small">This is how the key looks.</p>
-        </div>
-        <div class="bl-essentials">
-          <label>Label<input data-field="name" value="${esc(button.name)}" autocomplete="off"></label>
-          <label>Text on the key<input data-field="text" value="${esc(button.text || '')}" placeholder="CUT" autocomplete="off"></label>
-          <label>Where it sits<select data-field="element">${controls}</select></label>
-          <label>Key color<span class="color-line"><input type="color" data-style="bgcolor" value="${esc(bg)}" aria-label="Key color"><input data-style="bgcolor" value="${esc(style.bgcolor || '')}" placeholder="Job color" aria-label="Key color hex"></span></label>
-          <label>Text color<span class="color-line"><input type="color" data-style="color" value="${esc(ink)}" aria-label="Text color"><input data-style="color" value="${esc(style.color || '')}" placeholder="Job color" aria-label="Text color hex"></span></label>
-          <label class="bl-action">What it does
-            <input data-action-search value="${esc(actionQuery)}" placeholder="Search cut, iris, macro, route…" autocomplete="off">
-            <select data-primary aria-label="What it does">${optionHtml(actionId, actionQuery)}</select>
-          </label>
-          <div class="bl-target">
-            <span>Which system</span>
-            <div class="deck-pick">
-              <button type="button" class="btn mini${target.mode !== 'fixed' ? ' on' : ''}" data-target="follow">Whichever is open</button>
-              <button type="button" class="btn mini${target.mode === 'fixed' ? ' on' : ''}" data-target="fixed">A specific one</button>
-            </div>
-          </div>
-          ${target.mode === 'fixed' ? `<label>System<input data-target-system value="${esc(target.system || '')}" placeholder="atem" autocomplete="off"></label><label>Which one<input data-target-instance value="${esc(target.instance || '')}" placeholder="atem-1" autocomplete="off"></label>` : ''}
+          <p class="note small">Preview. Toggle a state or move the sample to see the feedback, gauge, and readout.</p>
+          <div class="deck-pick">${flagBtns}</div>
+          ${simVar ? `<label class="bl-sim">Sample ${esc((metricOf(simVar) && metricOf(simVar).label) || simVar)}<input id="blSim" type="number" step="any" value="${esc(simVal)}" data-sim="${esc(simVar)}"></label>` : ''}
         </div>
       </div>
-      <details class="bl-more">
-        <summary>More</summary>
-        <div class="bl-fields">
-          <label>Appearance<select data-field="theme"><option value="dark"${button.theme !== 'light' ? ' selected' : ''}>Dark</option><option value="light"${button.theme === 'light' ? ' selected' : ''}>Light</option></select></label>
-          <label>Title<input data-field="title" value="${esc(button.title || '')}" autocomplete="off"></label>
-          <label>Caption<input data-field="caption" value="${esc(button.caption || '')}" autocomplete="off"></label>
-          <label>Top bar<select data-bar="${esc(barMode)}">
-            <option value="job"${barMode === 'job' ? ' selected' : ''}>Match the job</option>
-            <option value="none"${barMode === 'none' ? ' selected' : ''}>No bar</option>
-            <option value="custom"${barMode === 'custom' ? ' selected' : ''}>Custom</option>
-          </select></label>
-          <label>Bar color<input data-style="bar" value="${esc(barMode === 'custom' ? style.bar : '')}" placeholder="#E0B030" ${barMode === 'custom' ? '' : 'disabled'}></label>
-          <label>Border<input data-style="border" value="${esc(style.border || '')}" placeholder="None"></label>
-        </div>
-        <p class="note small">Preview as if</p>
-        <div class="deck-pick">${flagBtns}</div>
-        <p class="note small">Sample text such as $(atem:name) reads as Constellation. These preview states are not saved.</p>
-        ${unbound.length ? `<p class="note">Stored, and not sent yet: ${esc([...new Set(unbound)].join(', '))}.</p>` : ''}
-        <h3>Also on press, hold, or turn</h3>
-        ${events}
-        <h3>When the look should change</h3>
-        <button type="button" class="btn mini" id="blAddFb">Add a condition</button>
-        ${feedbacks}
-        <p class="note small">A hold does not also fire the short press.</p>
-      </details>`;
+      <div class="bl-fields">
+        <label>Name<input data-field="name" value="${esc(button.name)}"></label>
+        <label>Label<input data-field="text" value="${esc(button.text || '')}"></label>
+        <label>Title<input data-field="title" value="${esc(button.title || '')}"></label>
+        <label>Background<input data-style="bgcolor" value="${esc((button.style && button.style.bgcolor) || '')}" placeholder="From the job"></label>
+        <label>Text color<input data-style="color" value="${esc((button.style && button.style.color) || '')}" placeholder="From the job"></label>
+      </div>
+      <h3>What it does</h3>
+      <p class="note small">${hit ? esc(actionTitle(hit.action)) : 'No press. This button only shows a gauge or a number.'}</p>
+      ${options ? `<div class="bl-fields">${options}</div>` : ''}
+      <button type="button" class="btn mini" id="blClearAct">Monitor only</button>
+      <h3>Feedback</h3>
+      <div class="bl-fields"><label>State<select id="blAddState" aria-label="Feedback state">${stateOptions()}</select></label></div>
+      ${feedbacks || '<p class="note small">No feedback yet. The key stays on its resting color.</p>'}
+      <h3>Display / Readout</h3>
+      <div class="bl-fields">
+        <label>Gauge<select data-gauge="variable">${metricOptions(gauge.variable || '')}</select></label>
+        <label>Gauge style<select data-gauge="style">${GAUGES.map((g) => `<option value="${g.id}"${(gauge.style || (knownGauge && knownGauge.style) || 'bar') === g.id ? ' selected' : ''}>${g.label}</option>`).join('')}</select></label>
+        <label>Min<input data-gauge="min" value="${esc(gauge.min != null ? gauge.min : '')}" placeholder="${esc(knownGauge && knownGauge.min != null ? knownGauge.min : 'auto')}"></label>
+        <label>Max<input data-gauge="max" value="${esc(gauge.max != null ? gauge.max : '')}" placeholder="${esc(knownGauge && knownGauge.max != null ? knownGauge.max : 'auto')}"></label>
+        <label>Readout<select data-read="variable">${metricOptions(readout.variable || '')}</select></label>
+        <label>Prefix<input data-read="prefix" value="${esc(readout.prefix || '')}" placeholder=""></label>
+        <label>Suffix<input data-read="suffix" value="${esc(readout.suffix || '')}" placeholder="K, dB"></label>
+        <label>Decimals<input data-read="decimals" type="number" min="0" max="4" value="${esc(readout.decimals != null ? readout.decimals : '')}"></label>
+      </div>
+      <p class="note"><button type="button" class="btn mini" id="blAdvanced">${advanced ? 'Hide advanced' : 'Advanced'}</button></p>
+      ${advanced ? advancedHtml(button) : ''}`;
   }
 
-  function feedbackRow(f, i) {
-    const known = catalog.flags || [];
-    const extra = f.when && !known.includes(f.when) ? `<option value="${esc(f.when)}" selected>${esc(f.when)}</option>` : '';
-    const opts = [`<option value=""${!f.when ? ' selected' : ''}>Choose</option>`].concat(known.map((flag) => `<option value="${esc(flag)}"${f.when === flag ? ' selected' : ''}>${esc(FLAG_LABEL[flag] || flag)}</option>`)).join('') + extra;
-    return `<div class="bl-row" data-fb="${i}"><select data-fb-when="${i}" aria-label="When">${opts}</select><input data-fb-bg="${i}" value="${esc((f.style && f.style.bgcolor) || '')}" placeholder="Key color" aria-label="Key color"><input data-fb-ink="${i}" value="${esc((f.style && f.style.color) || '')}" placeholder="Text color" aria-label="Text color"><button type="button" class="btn mini" data-fb-del="${i}">Remove</button></div>`;
+  function advancedHtml(button) {
+    const elements = ['button', 'encoder', 'touch-segment'].map((el) => `<option value="${el}"${button.element === el ? ' selected' : ''}>${el === 'button' ? 'Key' : el === 'encoder' ? 'Dial' : 'Touch strip'}</option>`).join('');
+    return `<div class="bl-fields bl-advanced">
+      <label>Where it sits<select data-field="element">${elements}</select></label>
+      <label>Look<select data-field="theme"><option value="dark"${button.theme !== 'light' ? ' selected' : ''}>Dark</option><option value="light"${button.theme === 'light' ? ' selected' : ''}>Light</option></select></label>
+      <label>Caption<input data-field="caption" value="${esc(button.caption || '')}"></label>
+    </div>
+    <p class="note small">The job color is stored with the button. The list above is what it does.</p>`;
   }
 
-  function eventHtml(button, ev) {
-    const list = (button.actions && button.actions[ev]) || [];
-    const rows = list.map((action, i) => `<div class="bl-row" data-act="${esc(ev)}:${i}">
-      <select data-act-id="${esc(ev)}:${i}" aria-label="Action">${optionHtml(action.action, '')}</select>
-      <select data-act-inst="${esc(ev)}:${i}" aria-label="Which system">
-        <option value=""${!action.instance ? ' selected' : ''}>This button's system</option>
-        <option value="$(target)"${action.instance === '$(target)' ? ' selected' : ''}>Whichever is open</option>
-        <option value="fixed"${action.instance && action.instance !== '$(target)' ? ' selected' : ''}>A specific one</option>
-      </select>
-      ${action.instance && action.instance !== '$(target)' ? `<input data-act-fixed="${esc(ev)}:${i}" value="${esc(action.instance)}" placeholder="atem-1" aria-label="Which one">` : ''}
-      <button type="button" class="btn mini" data-act-del="${esc(ev)}:${i}">Remove</button>
-    </div>`).join('');
-    const hold = ev === 'hold' ? '<p class="note small">Hold does not also fire Press.</p>' : '';
-    return `<section><h4>${esc(EVENT_LABEL[ev] || ev)}</h4>${rows}<button type="button" class="btn mini" data-act-add="${esc(ev)}">Add</button>${hold}</section>`;
+  function pickerHtml() {
+    const groups = groupedActions();
+    const body = groups.map((g) => `<section class="op-group"><h4>${esc(g.name)}</h4>${g.items.map((a) => `<button type="button" class="op-action" data-act="${esc(a.id)}"><b>${esc(a.label)}</b></button>`).join('')}</section>`).join('');
+    return `<aside class="op-picker" aria-label="System actions">
+      <h3>From a system</h3>
+      <input id="blSearch" type="search" placeholder="Search actions, for example cut or iris" value="${esc(query)}" aria-label="Search actions">
+      <div class="op-actions">${body || '<p class="note small">No matching action.</p>'}</div>
+      <button type="button" class="btn mini" data-monitor="1">Monitor only</button>
+    </aside>`;
   }
 
-  async function create(template) {
-    const body = draftFrom(template);
+  function paint() {
+    const button = byId(selected);
+    const editor = button ? editorHtml(button) : '<p class="note">Pick an action to make a button. A monitor has no press. It only shows a gauge or a number.</p>';
+    root.innerHTML = `<div class="btn-editor op-desk">
+      <div class="deck-list">
+        <div id="blList" class="deck-pages"></div>
+      </div>
+      <div class="deck-stage">${editor}</div>
+      ${pickerHtml()}
+    </div>`;
+    paintList();
+    refreshPreview();
+  }
+
+  async function create(body) {
     const made = await api('POST', '/api/buttons', body);
     buttons = buttons.concat(made);
     selected = made.id;
     confirmDelete = false;
-    actionQuery = '';
     paint();
     toast(`${made.name} saved`);
   }
@@ -297,55 +256,40 @@
     const button = byId(selected);
     if (!button) return;
     const next = { ...button, ...patch };
-    if (patch.role && patch.role !== button.role && same(button.feedbacks, SEED[button.role] || [])) {
-      next.feedbacks = (SEED[patch.role] || []).map((f) => ({ when: f.when, style: { ...f.style } }));
-    }
-    if (patch.element && patch.element !== button.element) {
-      const allow = new Set(eventsOf(patch.element));
-      const actions = {};
-      for (const ev of Object.keys(button.actions || {})) if (allow.has(ev)) actions[ev] = button.actions[ev];
-      next.actions = actions;
-    }
     const saved = await api('PUT', `/api/buttons/${button.id}`, next);
     buttons = buttons.map((b) => (b.id === saved.id ? saved : b));
     if (repaint) paint();
     else { paintList(); refreshPreview(); }
   }
 
-  function applyPrimary(button, actionId) {
-    const evName = primaryEvent(button);
-    const actions = JSON.parse(JSON.stringify(button.actions || {}));
-    const list = (actions[evName] || []).slice();
-    if (!actionId) {
-      if (list.length) list.shift();
-      actions[evName] = list;
-      return save({ actions }, true);
-    }
-    if (!list.length) list.push({ action: actionId });
-    else list[0] = { ...list[0], action: actionId };
-    actions[evName] = list;
-    const patch = { actions };
-    const nextRole = roleFor(actionId, button.role);
-    if (nextRole !== button.role && same(button.feedbacks, SEED[button.role] || [])) {
-      patch.role = nextRole;
-      patch.feedbacks = (SEED[nextRole] || []).map((f) => ({ when: f.when, style: { ...f.style } }));
-    }
-    return save(patch, true);
+  function moveFeedback(index, dir) {
+    const button = byId(selected);
+    const list = (button.feedbacks || []).slice();
+    const j = index + dir;
+    if (j < 0 || j >= list.length) return null;
+    const [row] = list.splice(index, 1);
+    list.splice(j, 0, row);
+    return list;
   }
 
   root.addEventListener('click', (ev) => {
     const pick = ev.target.closest('[data-pick]');
-    if (pick) { selected = pick.dataset.pick; confirmDelete = false; actionQuery = ''; paint(); return; }
-    const neu = ev.target.closest('[data-new]');
-    if (neu) {
-      const template = TEMPLATES.find((t) => t.name === neu.dataset.new);
-      if (template) run(create(template));
+    if (pick) { selected = pick.dataset.pick; confirmDelete = false; paint(); return; }
+    const act = ev.target.closest('[data-act]');
+    if (act) {
+      const action = (catalog.actions || []).find((a) => a.id === act.dataset.act);
+      if (action) run(create(draftFrom(action)));
+      return;
+    }
+    if (ev.target.closest('[data-monitor]')) {
+      run(create({ name: 'Monitor', role: 'info', element: 'button', text: 'MON', title: '', actions: {}, feedbacks: [], display: {} }));
       return;
     }
     const flag = ev.target.closest('[data-flag]');
     if (flag) { flags = { ...flags, [flag.dataset.flag]: !flags[flag.dataset.flag] }; flag.classList.toggle('on', !!flags[flag.dataset.flag]); refreshPreview(); return; }
+    if (ev.target.id === 'blAdvanced') { advanced = !advanced; paint(); return; }
     if (ev.target.id === 'blDup') {
-      run(api('POST', `/api/buttons/${selected}/duplicate`).then((copy) => { buttons = buttons.concat(copy); selected = copy.id; actionQuery = ''; paint(); toast(`${copy.name} saved`); }));
+      run(api('POST', `/api/buttons/${selected}/duplicate`).then((copy) => { buttons = buttons.concat(copy); selected = copy.id; paint(); toast(`${copy.name} saved`); }));
       return;
     }
     if (ev.target.id === 'blDel') { confirmDelete = true; paint(); return; }
@@ -361,39 +305,11 @@
       }));
       return;
     }
-    const target = ev.target.closest('[data-target]');
-    if (target) {
-      const button = byId(selected);
-      if (!button) return;
-      const mode = target.dataset.target;
-      run(save({ target: { mode, system: mode === 'fixed' ? (button.target && button.target.system) || '' : '', instance: mode === 'fixed' ? (button.target && button.target.instance) || '' : '' } }, true));
-      return;
-    }
-    const add = ev.target.closest('[data-act-add]');
-    if (add) {
-      const button = byId(selected);
-      const evName = add.dataset.actAdd;
-      const actions = { ...(button.actions || {}) };
-      const list = (actions[evName] || []).slice();
-      list.push({ action: (catalog.actions[0] && catalog.actions[0].id) || 'atem.cut' });
-      actions[evName] = list;
-      run(save({ actions }, true));
-      return;
-    }
-    const del = ev.target.closest('[data-act-del]');
-    if (del) {
-      const [evName, index] = del.dataset.actDel.split(':');
-      const button = byId(selected);
-      const actions = { ...(button.actions || {}) };
-      actions[evName] = (actions[evName] || []).filter((_, i) => i !== Number(index));
-      run(save({ actions }, true));
-      return;
-    }
-    if (ev.target.id === 'blAddFb') {
-      const button = byId(selected);
-      run(save({ feedbacks: (button.feedbacks || []).concat([{ when: '', style: {} }]) }, true));
-      return;
-    }
+    if (ev.target.id === 'blClearAct') { run(save({ actions: {} }, true)); return; }
+    const up = ev.target.closest('[data-fb-up]');
+    if (up) { const list = moveFeedback(Number(up.dataset.fbUp), -1); if (list) run(save({ feedbacks: list }, true)); return; }
+    const down = ev.target.closest('[data-fb-down]');
+    if (down) { const list = moveFeedback(Number(down.dataset.fbDown), 1); if (list) run(save({ feedbacks: list }, true)); return; }
     const fbDel = ev.target.closest('[data-fb-del]');
     if (fbDel) {
       const button = byId(selected);
@@ -406,89 +322,104 @@
     const t = ev.target;
     const button = byId(selected);
     if (!button) return;
-    if (t.dataset.primary !== undefined) { run(applyPrimary(button, t.value)); return; }
+    if (t.id === 'blSearch') { query = t.value; paint(); return; }
+    if (t.id === 'blAddState') {
+      const state = states().find((s) => s.id === t.value);
+      if (!state) return;
+      const row = { when: state.when || '', effect: state.effect || 'background', style: { ...(state.style || {}) } };
+      if (state.variable) row.variable = state.variable;
+      if (state.op) row.op = state.op;
+      if (state.value != null) row.value = state.value;
+      if (state.text) row.text = state.text;
+      if (state.icon) row.icon = state.icon;
+      run(save({ feedbacks: (button.feedbacks || []).concat([row]) }, true));
+      return;
+    }
     if (t.dataset.field) {
-      run(save({ [t.dataset.field]: t.value }, t.dataset.field === 'element'));
+      run(save({ [t.dataset.field]: t.value }, t.dataset.field === 'role' || t.dataset.field === 'element'));
       return;
     }
     if (t.dataset.style) {
       const style = { ...(button.style || {}) };
-      const key = t.dataset.style;
-      if (!t.value) delete style[key];
-      else style[key] = t.value;
-      if (t.type === 'color' && t.parentElement) {
-        const hex = t.parentElement.querySelector('input:not([type=color])');
-        if (hex) hex.value = t.value;
-      }
+      if (!t.value) delete style[t.dataset.style];
+      else style[t.dataset.style] = t.value;
       run(save({ style }, false));
       return;
     }
-    if (t.dataset.bar !== undefined && t.tagName === 'SELECT') {
-      const style = { ...(button.style || {}) };
-      if (t.value === 'job') delete style.bar;
-      else if (t.value === 'none') style.bar = null;
-      else style.bar = typeof style.bar === 'string' && style.bar ? style.bar : '#E0B030';
-      run(save({ style }, true));
+    if (t.dataset.fbOn != null) {
+      const index = Number(t.dataset.fbOn);
+      const feedbacks = (button.feedbacks || []).map((f, i) => (i === index ? { ...f, style: { ...(f.style || {}) }, enabled: t.checked } : f));
+      if (feedbacks[index] && t.checked) delete feedbacks[index].enabled;
+      run(save({ feedbacks }, true));
       return;
     }
-    if (t.dataset.targetSystem !== undefined || t.dataset.targetInstance !== undefined) {
-      const cur = button.target || { mode: 'fixed', system: '', instance: '' };
-      run(save({ target: { mode: 'fixed', system: t.dataset.targetSystem !== undefined ? t.value : cur.system, instance: t.dataset.targetInstance !== undefined ? t.value : cur.instance } }, false));
-      return;
-    }
-    if (t.dataset.fbWhen !== undefined) {
-      const index = Number(t.dataset.fbWhen);
-      const feedbacks = (button.feedbacks || []).map((f, i) => (i === index ? { when: t.value, style: { ...(f.style || {}) } } : f));
+    if (t.dataset.fbEffect != null) {
+      const index = Number(t.dataset.fbEffect);
+      const feedbacks = (button.feedbacks || []).map((f, i) => (i === index ? { ...f, effect: t.value, style: { ...(f.style || {}) } } : f));
       run(save({ feedbacks }, false));
       return;
     }
-    const act = t.dataset.actId || t.dataset.actInst;
-    if (act) {
-      const [evName, index] = act.split(':');
+    if (t.dataset.gauge) {
+      const gauge = { ...((button.display && button.display.gauge) || {}) };
+      if (t.dataset.gauge === 'variable') { if (t.value) gauge.variable = t.value; else { run(save({ display: { ...(button.display || {}), gauge: undefined } }, true)); return; } }
+      else if (t.dataset.gauge === 'style') gauge.style = t.value;
+      else if (!t.value) delete gauge[t.dataset.gauge];
+      else gauge[t.dataset.gauge] = Number(t.value);
+      const known = metricOf(gauge.variable);
+      if (known && !gauge.style) gauge.style = known.style;
+      run(save({ display: { ...(button.display || {}), gauge } }, true));
+      return;
+    }
+    if (t.dataset.read) {
+      const readout = { ...((button.display && button.display.readout) || {}) };
+      if (t.dataset.read === 'variable') {
+        if (!t.value) { run(save({ display: { ...(button.display || {}), readout: undefined } }, true)); return; }
+        readout.variable = t.value;
+        const known = metricOf(t.value);
+        if (known) {
+          if (readout.suffix == null) readout.suffix = known.suffix || '';
+          if (readout.decimals == null) readout.decimals = known.decimals;
+        }
+      } else if (t.dataset.read === 'decimals') readout.decimals = t.value === '' ? 0 : Number(t.value);
+      else readout[t.dataset.read] = t.value;
+      run(save({ display: { ...(button.display || {}), readout } }, true));
+      return;
+    }
+    if (t.dataset.opt && primaryAction(button)) {
+      const hit = primaryAction(button);
       const actions = JSON.parse(JSON.stringify(button.actions || {}));
-      const row = actions[evName][Number(index)];
-      if (t.dataset.actId) row.action = t.value;
-      if (t.dataset.actInst) {
-        if (t.value === 'fixed') row.instance = row.instance && row.instance !== '$(target)' ? row.instance : 'atem-1';
-        else if (t.value) row.instance = t.value;
-        else delete row.instance;
-      }
-      run(save({ actions }, !!t.dataset.actInst));
+      const row = actions[hit.event][0];
+      row.options = { ...(row.options || {}), [t.dataset.opt]: t.value };
+      run(save({ actions }, false));
     }
   });
 
   root.addEventListener('input', (ev) => {
     const t = ev.target;
-    if (t.dataset.actionSearch !== undefined) {
-      actionQuery = t.value;
-      const select = t.parentElement && t.parentElement.querySelector('[data-primary]');
-      const button = byId(selected);
-      if (select && button) select.innerHTML = optionHtml(primaryActionId(button), actionQuery);
-      return;
-    }
-    if (!t.dataset.fbBg && !t.dataset.fbInk && !t.dataset.actFixed && !t.dataset.field) return;
+    if (t.id === 'blSearch') { query = t.value; const box = root.querySelector('.op-actions'); if (box) box.innerHTML = groupedActions().map((g) => `<section class="op-group"><h4>${esc(g.name)}</h4>${g.items.map((a) => `<button type="button" class="op-action" data-act="${esc(a.id)}"><b>${esc(a.label)}</b></button>`).join('')}</section>`).join('') || '<p class="note small">No matching action.</p>'; return; }
     const button = byId(selected);
     if (!button) return;
+    if (t.dataset.sim) { sim = { ...sim, [t.dataset.sim]: t.value }; refreshPreview(); return; }
     if (t.dataset.field === 'text' || t.dataset.field === 'title' || t.dataset.field === 'caption' || t.dataset.field === 'name') {
-      const patch = { [t.dataset.field]: t.value };
       if (t.dataset.field === 'name' && !t.value.trim()) return;
-      run(save(patch));
+      run(save({ [t.dataset.field]: t.value }));
       return;
     }
-    if (t.dataset.actFixed) {
-      const [evName, index] = t.dataset.actFixed.split(':');
-      const actions = JSON.parse(JSON.stringify(button.actions || {}));
-      actions[evName][Number(index)].instance = t.value;
-      run(save({ actions }, false));
-      return;
+    if (t.dataset.fbColor != null || t.dataset.fbText != null) {
+      const index = Number(t.dataset.fbColor != null ? t.dataset.fbColor : t.dataset.fbText);
+      const feedbacks = (button.feedbacks || []).map((f, i) => (i === index ? { ...f, style: { ...(f.style || {}) } } : f));
+      const row = feedbacks[index];
+      if (!row) return;
+      if (t.dataset.fbText != null) { if (t.value) row.text = t.value; else delete row.text; }
+      if (t.dataset.fbColor != null) {
+        const effect = row.effect || 'background';
+        if (!t.value) { delete row.style.bgcolor; delete row.style.border; delete row.style.color; }
+        else if (effect === 'border') row.style.border = t.value;
+        else if (effect === 'text') row.style.color = t.value;
+        else row.style.bgcolor = t.value;
+      }
+      run(save({ feedbacks }));
     }
-    const index = Number(t.dataset.fbBg || t.dataset.fbInk);
-    const feedbacks = (button.feedbacks || []).map((f, i) => (i === index ? { when: f.when, style: { ...(f.style || {}) } } : f));
-    const row = feedbacks[index];
-    if (!row) return;
-    if (t.dataset.fbBg !== undefined) { if (t.value) row.style.bgcolor = t.value; else delete row.style.bgcolor; }
-    if (t.dataset.fbInk !== undefined) { if (t.value) row.style.color = t.value; else delete row.style.color; }
-    run(save({ feedbacks }));
   });
 
   async function load() {
@@ -500,7 +431,6 @@
   }
 
   window.addEventListener('cc:tab', (ev) => { if (ev.detail === 'buttons') run(load()); });
-  // 0.39.1: BUTTONS is a SURFACES sub-tab now; public/surfaces.js says when it is shown
   window.addEventListener('cc:surfaces', (ev) => { if (ev.detail === 'buttons') run(load()); });
   if (window.CC.getTab && window.CC.getTab() === 'buttons') run(load());
 })();

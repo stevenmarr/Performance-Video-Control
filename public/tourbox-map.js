@@ -88,6 +88,11 @@
     if (id === 'tourbox.msuPair') return action.dir < 0 ? 'Pair ◀' : 'Pair ▶';
     if (id === 'tourbox.gangToggle') return 'Gang';
     if (id === 'ptz.compare') return 'Compare';
+    if (id === 'desk.press' || id === 'desk.step') {
+      const cap = String(action.cap || '');
+      const name = cap.split('.').slice(1).join(' ');
+      return name || 'System';
+    }
     const spec = ((st && st.catalog && st.catalog.actions) || []).find((a) => a.id === id);
     return spec ? spec.label : '';
   }
@@ -356,6 +361,22 @@
         out.push({ action: action.id, group, label: action.label });
       }
     }
+    for (const sys of cat.systems || []) {
+      for (const item of sys.items || []) {
+        if (!item || !item.id) continue;
+        if (event === 'turn' && !item.continuous) continue;
+        if (event !== 'turn' && item.continuous) continue;
+        const blob = `${sys.label} ${item.label} ${item.id}`.toLowerCase();
+        if (q && !blob.includes(q)) continue;
+        out.push({
+          action: item.continuous ? 'desk.step' : 'desk.press',
+          cap: item.id,
+          step: item.step || 1,
+          group: sys.label,
+          label: item.label,
+        });
+      }
+    }
     return out;
   }
 
@@ -375,8 +396,8 @@
       }
       const options = [`<option value="">— nothing —</option>`].concat(groups.map((g) => {
         const opts = g.items.map((item) => {
-          const value = item.op ? `${item.action}|${item.op}` : item.action;
-          const selected = action && action.action === item.action && (!item.op || action.op === item.op) ? ' selected' : '';
+          const value = item.op ? `${item.action}|${item.op}` : item.cap ? `${item.action}|${item.cap}|${item.step || 1}` : item.action;
+          const selected = action && action.action === item.action && (item.op ? action.op === item.op : item.cap ? action.cap === item.cap : !action.op) ? ' selected' : '';
           return `<option value="${esc(value)}"${selected}>${esc(item.label)}</option>`;
         }).join('');
         return `<optgroup label="${esc(g.name)}">${opts}</optgroup>`;
@@ -416,8 +437,13 @@
       else if (f === 'profile') bits.push(selectField('profile', action.profile || '', (st.profiles || []).map((p) => ({ value: p.id, label: p.name || p.id }))));
       else if (f === 'velocity') bits.push(selectField('velocity', action.velocity === false ? 'slow' : 'speed', [{ value: 'speed', label: 'SPEED' }, { value: 'slow', label: 'SLOW' }]));
     }
-    if (event === 'turn' && !bits.some((b) => b.includes('data-field="velocity"'))) {
+    if (event === 'turn' && action.action !== 'desk.step' && !bits.some((b) => b.includes('data-field="velocity"'))) {
       bits.push(selectField('velocity', action.velocity === false ? 'slow' : 'speed', [{ value: 'speed', label: 'SPEED' }, { value: 'slow', label: 'SLOW' }]));
+    }
+    if (action.action === 'desk.step' || action.action === 'ptz.step') {
+      const shown = action.action === 'desk.step' ? (action.step || 1) : (action.step || '');
+      bits.push(`<label class="tbx-field-label">Step size <input class="tbx-field" data-field="step" type="number" min="1" max="100" value="${esc(shown)}" placeholder="1" aria-label="Step size"></label>`);
+      bits.push(selectField('dir', action.dir < 0 ? '-1' : '1', [{ value: '1', label: 'Clockwise raises' }, { value: '-1', label: 'Clockwise lowers' }]));
     }
     const note = guarded(action) ? '<p class="tbx-guard">guarded: asks before firing on air</p>' : '';
     return `${bits.join('')}${note}`;
@@ -501,11 +527,20 @@
       const ev = slot.getAttribute('data-event');
       const sel = slot.querySelector('select.tbx-pick');
       if (!sel || !sel.value) { delete row[ev]; return; }
-      const [action, op] = sel.value.split('|');
+      const parts = sel.value.split('|');
+      const action = parts[0];
       const spec = { action };
-      if (op) spec.op = op;
-      slot.querySelectorAll('select.tbx-field').forEach((f) => {
+      if (action === 'desk.press' || action === 'desk.step') {
+        spec.cap = parts[1] || '';
+        if (parts[2]) spec.step = Number(parts[2]) || 1;
+        if (action === 'desk.step') spec.dir = 1;
+      } else if (parts[1]) spec.op = parts[1];
+      slot.querySelectorAll('.tbx-field').forEach((f) => {
         if (f.dataset.field === 'velocity') { spec.velocity = f.value !== 'slow'; return; }
+        if (f.dataset.field === 'step') {
+          if (String(f.value || '') !== '') spec.step = Number(f.value) || 1;
+          return;
+        }
         if (!f.value) return;
         if (f.dataset.field === 'dir') spec.dir = Number(f.value);
         else spec[f.dataset.field] = f.value;

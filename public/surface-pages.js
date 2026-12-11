@@ -222,6 +222,11 @@
     return 'touch-segment';
   }
 
+  function metricOptions(cur) {
+    const metrics = (catalog.operator && catalog.operator.metrics) || [];
+    return `<option value="">None</option>` + metrics.map((m) => `<option value="${esc(m.id)}"${m.id === cur ? ' selected' : ''}>${esc(m.label)}</option>`).join('');
+  }
+
   function primaryId(button) {
     if (!button) return '';
     const ev = button.element === 'encoder' ? 'turn' : button.element === 'touch-segment' ? 'touch' : 'press';
@@ -253,9 +258,12 @@
     if (!button) {
       return `<aside class="slot-inspector" aria-label="Button">
         <h3>${esc(title)}</h3>
-        <p class="hint">Empty. Choose a saved button, or make a new one.</p>
-        ${savedButtons(held) || '<p class="hint">No saved buttons for this control yet.</p>'}
-        <button type="button" class="btn" data-go-buttons>New button</button>
+        <p class="hint">Empty. Choose what it does, or use a saved button.</p>
+        <label class="bl-action">What it does
+          <input data-slot-search value="${esc(slotQuery)}" placeholder="Search cut, iris, macro, route…" autocomplete="off">
+          <select data-slot-new aria-label="What it does">${optionHtml('', slotQuery)}</select>
+        </label>
+        ${savedButtons(held)}
         ${pressNote}
       </aside>`;
     }
@@ -274,6 +282,8 @@
         <input data-slot-search value="${esc(slotQuery)}" placeholder="Search cut, iris, macro, route…" autocomplete="off">
         <select data-slot-action aria-label="What it does">${optionHtml(actionId, slotQuery)}</select>
       </label>
+      <label>Gauge<select data-slot-gauge>${metricOptions((button.display && button.display.gauge && button.display.gauge.variable) || '')}</select></label>
+      <label>Readout<select data-slot-read>${metricOptions((button.display && button.display.readout && button.display.readout.variable) || '')}</select></label>
       ${savedButtons(held)}
       <button type="button" class="btn" data-clear>Clear</button>
       ${pressNote}
@@ -511,6 +521,38 @@
     putSlot(slots, slot, button.id);
     const verb = from ? 'Moved' : 'Placed';
     await saveSlots(page, slots, `${verb} ${button.name} on ${slotLabel(slot)}.`, slot);
+    await liveApply(syncPage());
+  }
+
+  async function liveApply(page) {
+    try {
+      await api('POST', '/api/surfaces/apply', {
+        usb: page ? { pageId: page.id, surface: page.surface } : null,
+        companionPages: page ? [{ id: page.id, name: page.name, surface: page.surface }] : [],
+        existingCompanionPages: [],
+      });
+    } catch { /* the page is already saved */ }
+  }
+
+  async function assignAction(actionId) {
+    if (!actionId || !held) return;
+    const action = (catalog.actions || []).find((a) => a.id === actionId);
+    const element = wantElement(held);
+    const ev = element === 'encoder' ? 'turn' : element === 'touch-segment' ? 'touch' : 'press';
+    const label = (action ? plainAction(action) : 'Button').slice(0, 60);
+    const made = await api('POST', '/api/buttons', {
+      name: label,
+      role: roleFor(actionId),
+      element,
+      text: label.slice(0, 40),
+      title: (action && action.group) || '',
+      actions: { [ev]: [{ action: actionId }] },
+      feedbacks: [],
+      display: {},
+      target: { mode: 'follow', system: '', instance: '' },
+    });
+    buttons = buttons.concat(made);
+    await place(made.id, held, null);
   }
 
   async function patchButton(button, patch, repaint) {
@@ -780,6 +822,26 @@
 
   root.addEventListener('change', (ev) => {
     const t = ev.target;
+    if (t.dataset.slotNew !== undefined) {
+      if (!held || !t.value) return;
+      run(assignAction(t.value));
+      return;
+    }
+    if (t.dataset.slotGauge !== undefined || t.dataset.slotRead !== undefined) {
+      const button = heldButton();
+      if (!button) return;
+      const display = { ...(button.display || {}) };
+      if (t.dataset.slotGauge !== undefined) {
+        if (t.value) display.gauge = { ...(display.gauge || {}), variable: t.value, style: (display.gauge && display.gauge.style) || 'bar' };
+        else delete display.gauge;
+      }
+      if (t.dataset.slotRead !== undefined) {
+        if (t.value) display.readout = { ...(display.readout || {}), variable: t.value };
+        else delete display.readout;
+      }
+      run(patchButton(button, { display }, true));
+      return;
+    }
     if (t.dataset.slotAction !== undefined) {
       const button = heldButton();
       if (!button) return;
