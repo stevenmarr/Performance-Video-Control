@@ -1,13 +1,14 @@
 'use strict';
-// BUTTONS, a top-level Control Center tab. Creates library buttons through the Step 1
-// routes. Placement is the PAGES tab, not this one.
+// BUTTONS, inside SURFACES. A button is a label, a color, and an action.
+// Role and element stay on the saved record so older pages still load.
+// The operator never picks a button class.
 (() => {
   const root = document.querySelector('#buttonRoot');
   if (!root || !window.CC) return;
   const { api, toast, run, esc } = window.CC;
-  const ROLE_LABEL = { program: 'Program', preview: 'Preview', hot: 'Hot', shift: 'Shift', memory: 'Memory', macro: 'Macro', nav: 'Nav', tab: 'Tab', info: 'Info', toggle: 'Toggle' };
-  const ELEMENT_LABEL = { button: 'Key', encoder: 'Encoder', 'touch-segment': 'Touch segment' };
+  const CONTROL_LABEL = { button: 'Key', encoder: 'Dial', 'touch-segment': 'Touch strip' };
   const EVENT_LABEL = { press: 'Press', release: 'Release', hold: 'Hold', turn: 'Turn', push: 'Push', touch: 'Touch' };
+  const FLAG_LABEL = { onProgram: 'On air', onPreview: 'Preview', transition: 'Transition', shift: 'Shift', bankOn: 'Bank', held: 'Held' };
   const SEED = {
     program: [{ when: 'onProgram', style: { bgcolor: '#ff2d2d', color: '#ffffff' } }],
     preview: [{ when: 'onPreview', style: { bgcolor: '#3DDC84', color: '#06210f' } }],
@@ -15,30 +16,79 @@
     shift: [{ when: 'shift', style: { bgcolor: '#E0B030', color: '#1a1404' } }],
   };
   const TEMPLATES = [
-    { name: 'Program', role: 'program', text: '$(atem:name)' },
-    { name: 'Preview', role: 'preview', text: '$(atem:name)' },
-    { name: 'CUT', role: 'hot', text: 'CUT', actions: { press: [{ action: 'atem.cut' }] } },
-    { name: 'TRANS', role: 'hot', text: 'TRANS', actions: { press: [{ action: 'atem.auto' }] } },
-    { name: 'Shift', role: 'shift', text: 'SHIFT' },
-    { name: 'Memory', role: 'memory', text: 'MEM' },
-    { name: 'Macro', role: 'macro', text: 'MACRO' },
+    { name: 'Program', role: 'program', text: '$(atem:name)', label: 'Program source' },
+    { name: 'Preview', role: 'preview', text: '$(atem:name)', label: 'Preview source' },
+    { name: 'CUT', role: 'hot', text: 'CUT', label: 'Cut', actions: { press: [{ action: 'atem.cut' }] } },
+    { name: 'TRANS', role: 'hot', text: 'TRANS', label: 'Auto', actions: { press: [{ action: 'atem.auto' }] } },
+    { name: 'Shift', role: 'shift', text: 'SHIFT', label: 'Shift' },
+    { name: 'Memory', role: 'memory', text: 'MEM', label: 'Memory' },
+    { name: 'Macro', role: 'macro', text: 'MACRO', label: 'Macro' },
   ];
+  const FIRST = ['Macros', 'Blackmagic ATEM', 'Analog Way Aquilon RS6', 'Barco Event Master', 'PixelHue', 'Panasonic PTZ', 'Blackmagic Videohub', 'Pixera', 'Millumin', 'Page'];
 
-  let catalog = { actions: [], roles: Object.keys(ROLE_LABEL), elements: ['button', 'encoder', 'touch-segment'], events: { button: ['press', 'release', 'hold'], encoder: ['turn', 'push'], 'touch-segment': ['touch'] }, flags: ['onProgram', 'onPreview', 'transition', 'shift', 'bankOn', 'held'] };
+  let catalog = { actions: [], roles: ['program', 'preview', 'hot', 'shift', 'memory', 'macro', 'nav', 'tab', 'info', 'toggle'], elements: ['button', 'encoder', 'touch-segment'], events: { button: ['press', 'release', 'hold'], encoder: ['turn', 'push'], 'touch-segment': ['touch'] }, flags: ['onProgram', 'onPreview', 'transition', 'shift', 'bankOn', 'held'] };
   let buttons = [];
   let selected = '';
   let flags = {};
   let confirmDelete = false;
-  let loaded = false;
+  let actionQuery = '';
 
   const same = (a, b) => JSON.stringify(a || []) === JSON.stringify(b || []);
   const byId = (id) => buttons.find((b) => b.id === id);
   const eventsOf = (element) => (catalog.events && catalog.events[element]) || [];
 
+  function humanize(s) {
+    return String(s || '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[._-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+  }
+
+  function plainAction(action) {
+    const label = String((action && action.label) || '').trim();
+    if (!label || label === action.id) return humanize(String(action.id || '').split('.').pop());
+    if (label === label.toLowerCase()) return label.charAt(0).toUpperCase() + label.slice(1);
+    return label;
+  }
+
+  function groupOf(action) {
+    const id = String((action && action.id) || '');
+    if (/macro/i.test(id) || /macro/i.test(action && action.label)) return 'Macros';
+    if (action.group === 'Page' || id.startsWith('nav.')) return 'Page';
+    return action.group || 'Other';
+  }
+
+  function primaryEvent(button) {
+    if (button.element === 'encoder') return 'turn';
+    if (button.element === 'touch-segment') return 'touch';
+    return 'press';
+  }
+
+  function primaryActionId(button) {
+    const list = (button.actions && button.actions[primaryEvent(button)]) || [];
+    return (list[0] && list[0].action) || '';
+  }
+
+  function roleFor(id, fallback) {
+    const a = String(id || '');
+    if (a === 'atem.cut' || a === 'atem.auto') return 'hot';
+    if (a === 'atem.shift' || a.endsWith('.shift')) return 'shift';
+    if (a.startsWith('nav.')) return 'nav';
+    if (/macro/i.test(a)) return 'macro';
+    if (/memory|preset|recall/i.test(a)) return 'memory';
+    if (/preview|pvw/i.test(a)) return 'preview';
+    if (/program|pgm/i.test(a)) return 'program';
+    return fallback && catalog.roles.includes(fallback) ? fallback : 'toggle';
+  }
+
+  function summary(button) {
+    const id = primaryActionId(button);
+    const action = catalog.actions.find((a) => a.id === id);
+    if (action) return plainAction(action);
+    return CONTROL_LABEL[button.element] || 'Key';
+  }
+
   function draftFrom(template) {
     const role = template.role;
     return {
-      name: template.name,
+      name: template.label || template.name,
       role,
       element: 'button',
       text: template.text || '',
@@ -52,20 +102,52 @@
     };
   }
 
+  function optionHtml(selectedId, query) {
+    const q = String(query || '').trim().toLowerCase();
+    const groups = new Map();
+    for (const action of catalog.actions) {
+      const name = groupOf(action);
+      const hay = `${name} ${plainAction(action)} ${action.id}`.toLowerCase();
+      if (q && !hay.includes(q) && action.id !== selectedId) continue;
+      if (!groups.has(name)) groups.set(name, []);
+      groups.get(name).push(action);
+    }
+    const names = [...groups.keys()].sort((a, b) => {
+      const ia = FIRST.indexOf(a);
+      const ib = FIRST.indexOf(b);
+      if (ia < 0 && ib < 0) return a.localeCompare(b);
+      if (ia < 0) return 1;
+      if (ib < 0) return -1;
+      return ia - ib;
+    });
+    const empty = `<option value=""${!selectedId ? ' selected' : ''}>Nothing yet</option>`;
+    return empty + names.map((name) => `<optgroup label="${esc(name)}">${groups.get(name).map((a) => `<option value="${esc(a.id)}"${a.id === selectedId ? ' selected' : ''} title="${esc(a.id)}">${esc(plainAction(a))}</option>`).join('')}</optgroup>`).join('');
+  }
+
   function paintList() {
     const list = root.querySelector('#blList');
     if (!list) return;
-    list.innerHTML = buttons.length ? buttons.map((b) => `<button type="button" class="deck-page${b.id === selected ? ' on' : ''}" data-pick="${esc(b.id)}"><b>${esc(b.name)}</b><small>${esc(ROLE_LABEL[b.role] || b.role)} · ${esc(ELEMENT_LABEL[b.element] || b.element)}</small></button>`).join('') : '<p class="note">No buttons yet. Start with Program or CUT.</p>';
-  }
-
-  function optionHtml(selectedId) {
-    const groups = [];
-    for (const action of catalog.actions) {
-      let g = groups.find((x) => x.name === action.group);
-      if (!g) { g = { name: action.group, items: [] }; groups.push(g); }
-      g.items.push(action);
+    if (!buttons.length) {
+      list.innerHTML = '<p class="note">No buttons yet. Start with Program source or Cut.</p>';
+      return;
     }
-    return groups.map((g) => `<optgroup label="${esc(g.name)}">${g.items.map((a) => `<option value="${esc(a.id)}"${a.id === selectedId ? ' selected' : ''}>${esc(a.label)} · ${esc(a.id)}${a.bound ? '' : ' · page'}</option>`).join('')}</optgroup>`).join('');
+    const groups = new Map();
+    for (const button of buttons) {
+      const id = primaryActionId(button);
+      const action = catalog.actions.find((a) => a.id === id);
+      const name = action ? groupOf(action) : 'No action yet';
+      if (!groups.has(name)) groups.set(name, []);
+      groups.get(name).push(button);
+    }
+    const names = [...groups.keys()].sort((a, b) => {
+      const ia = FIRST.indexOf(a);
+      const ib = FIRST.indexOf(b);
+      if (ia < 0 && ib < 0) return a.localeCompare(b);
+      if (ia < 0) return 1;
+      if (ib < 0) return -1;
+      return ia - ib;
+    });
+    list.innerHTML = names.map((name) => `<div class="bl-group"><div class="section-title">${esc(name)}</div>${groups.get(name).map((b) => `<button type="button" class="deck-page${b.id === selected ? ' on' : ''}" data-pick="${esc(b.id)}"><b>${esc(b.name)}</b><small>${esc(summary(b))}</small></button>`).join('')}</div>`).join('');
   }
 
   function actionBound(id) {
@@ -87,13 +169,14 @@
 
   function paint() {
     const button = byId(selected);
-    const starters = TEMPLATES.map((t) => `<button type="button" class="btn mini" data-new="${esc(t.name)}">${esc(t.name === 'Shift' ? 'Shift' : t.name)}</button>`).join('');
-    const editor = button ? editorHtml(button) : '<p class="note">Select a button, or create one. Slots are assigned on PAGES.</p>';
+    const starters = TEMPLATES.map((t) => `<button type="button" class="btn mini" data-new="${esc(t.name)}">${esc(t.label)}</button>`).join('');
+    const editor = button ? editorHtml(button) : '<p class="note">Select a button, or start a new one. Put it on a key from Page.</p>';
     root.innerHTML = `<div class="btn-editor">
-      <div class="deck-list">
-        <div class="deck-pick">${starters}</div>
+      <aside class="btn-rail">
+        <div class="section-title">Start from</div>
+        <div class="btn-starters">${starters}</div>
         <div id="blList" class="deck-pages"></div>
-      </div>
+      </aside>
       <div class="deck-stage">${editor}</div>
     </div>`;
     paintList();
@@ -101,87 +184,102 @@
   }
 
   function editorHtml(button) {
-    const roles = (catalog.roles || []).map((r) => `<option value="${esc(r)}"${r === button.role ? ' selected' : ''}>${esc(ROLE_LABEL[r] || r)}</option>`).join('');
-    const elements = (catalog.elements || []).map((el) => `<option value="${esc(el)}"${el === button.element ? ' selected' : ''}>${esc(ELEMENT_LABEL[el] || el)}</option>`).join('');
+    const controls = (catalog.elements || []).map((el) => `<option value="${esc(el)}"${el === button.element ? ' selected' : ''}>${esc(CONTROL_LABEL[el] || el)}</option>`).join('');
     const style = button.style || {};
-    const barMode = style.bar === null ? 'none' : (typeof style.bar === 'string' && style.bar ? 'custom' : 'role');
+    const barMode = style.bar === null ? 'none' : (typeof style.bar === 'string' && style.bar ? 'custom' : 'job');
     const target = button.target || { mode: 'follow' };
-    const flagBtns = (catalog.flags || []).map((f) => `<button type="button" class="btn mini${flags[f] ? ' on' : ''}" data-flag="${esc(f)}">${esc(f)}</button>`).join('');
+    const actionId = primaryActionId(button);
+    const flagBtns = (catalog.flags || []).map((f) => `<button type="button" class="btn mini${flags[f] ? ' on' : ''}" data-flag="${esc(f)}">${esc(FLAG_LABEL[f] || f)}</button>`).join('');
     const events = eventsOf(button.element).map((ev) => eventHtml(button, ev)).join('');
-    const feedbacks = (button.feedbacks || []).map((f, i) => `<div class="bl-row" data-fb="${i}"><input data-fb-when="${i}" value="${esc(f.when || '')}" placeholder="when" aria-label="When"><input data-fb-bg="${i}" value="${esc((f.style && f.style.bgcolor) || '')}" placeholder="background"><input data-fb-ink="${i}" value="${esc((f.style && f.style.color) || '')}" placeholder="text"><button type="button" class="btn mini" data-fb-del="${i}">Remove</button></div>`).join('');
+    const feedbacks = (button.feedbacks || []).map((f, i) => feedbackRow(f, i)).join('');
     const unbound = [];
     for (const ev of eventsOf(button.element)) {
       for (const action of (button.actions && button.actions[ev]) || []) {
         if (action.action && !actionBound(action.action)) unbound.push(action.action);
       }
     }
+    const bg = /^#[0-9a-fA-F]{6}$/.test(style.bgcolor || '') ? style.bgcolor : '#22262c';
+    const ink = /^#[0-9a-fA-F]{6}$/.test(style.color || '') ? style.color : '#f4f7fb';
     return `<div class="bl-head">
         <h2>${esc(button.name)}</h2>
         <span class="spacer"></span>
         <button type="button" class="btn mini" id="blDup">Duplicate</button>
         <button type="button" class="btn mini danger" id="blDel">Delete</button>
       </div>
-      <p class="note" id="blAsk" ${confirmDelete ? '' : 'hidden'}>Delete ${esc(button.name)}? Slots that used it become empty. <button type="button" class="btn mini danger" id="blDelYes">Delete</button> <button type="button" class="btn mini" id="blDelNo">Cancel</button></p>
-      <div class="bl-preview-row">
-        <div id="blPreview" class="bl-preview" aria-label="Live preview"></div>
+      <p class="note" id="blAsk" ${confirmDelete ? '' : 'hidden'}>Delete ${esc(button.name)}? Keys that used it become empty. <button type="button" class="btn mini danger" id="blDelYes">Delete</button> <button type="button" class="btn mini" id="blDelNo">Cancel</button></p>
+      <div class="bl-work">
         <div>
-          <p class="note small">Sample. $(atem:name) reads as Constellation. Flags are not saved.</p>
-          <div class="deck-pick">${flagBtns}</div>
+          <div id="blPreview" class="bl-preview" aria-label="Button preview"></div>
+          <p class="note small">This is how the key looks.</p>
+        </div>
+        <div class="bl-essentials">
+          <label>Label<input data-field="name" value="${esc(button.name)}" autocomplete="off"></label>
+          <label>Text on the key<input data-field="text" value="${esc(button.text || '')}" placeholder="CUT" autocomplete="off"></label>
+          <label>Where it sits<select data-field="element">${controls}</select></label>
+          <label>Key color<span class="color-line"><input type="color" data-style="bgcolor" value="${esc(bg)}" aria-label="Key color"><input data-style="bgcolor" value="${esc(style.bgcolor || '')}" placeholder="Job color" aria-label="Key color hex"></span></label>
+          <label>Text color<span class="color-line"><input type="color" data-style="color" value="${esc(ink)}" aria-label="Text color"><input data-style="color" value="${esc(style.color || '')}" placeholder="Job color" aria-label="Text color hex"></span></label>
+          <label class="bl-action">What it does
+            <input data-action-search value="${esc(actionQuery)}" placeholder="Search cut, iris, macro, route…" autocomplete="off">
+            <select data-primary aria-label="What it does">${optionHtml(actionId, actionQuery)}</select>
+          </label>
+          <div class="bl-target">
+            <span>Which system</span>
+            <div class="deck-pick">
+              <button type="button" class="btn mini${target.mode !== 'fixed' ? ' on' : ''}" data-target="follow">Whichever is open</button>
+              <button type="button" class="btn mini${target.mode === 'fixed' ? ' on' : ''}" data-target="fixed">A specific one</button>
+            </div>
+          </div>
+          ${target.mode === 'fixed' ? `<label>System<input data-target-system value="${esc(target.system || '')}" placeholder="atem" autocomplete="off"></label><label>Which one<input data-target-instance value="${esc(target.instance || '')}" placeholder="atem-1" autocomplete="off"></label>` : ''}
         </div>
       </div>
-      <div class="bl-fields">
-        <label>Name<input data-field="name" value="${esc(button.name)}"></label>
-        <label>Element<select data-field="element">${elements}</select></label>
-        <label>Role<select data-field="role">${roles}</select></label>
-        <label>Look<select data-field="theme"><option value="dark"${button.theme !== 'light' ? ' selected' : ''}>Dark (mission-critical)</option><option value="light"${button.theme === 'light' ? ' selected' : ''}>Light</option></select></label>
-        <label>Text<input data-field="text" value="${esc(button.text || '')}" placeholder="$(atem:name)"></label>
-        <label>Title<input data-field="title" value="${esc(button.title || '')}"></label>
-        <label>Caption<input data-field="caption" value="${esc(button.caption || '')}"></label>
-        <label>Background<input data-style="bgcolor" value="${esc(style.bgcolor || '')}" placeholder="Role default"></label>
-        <label>Text color<input data-style="color" value="${esc(style.color || '')}" placeholder="Role default"></label>
-        <label>Group bar<select data-bar="${esc(barMode)}">
-          <option value="role"${barMode === 'role' ? ' selected' : ''}>Role default</option>
-          <option value="none"${barMode === 'none' ? ' selected' : ''}>No separate bar</option>
-          <option value="custom"${barMode === 'custom' ? ' selected' : ''}>Custom</option>
-        </select></label>
-        <label>Bar color<input data-style="bar" value="${esc(barMode === 'custom' ? style.bar : '')}" placeholder="#E0B030" ${barMode === 'custom' ? '' : 'disabled'}></label>
-        <label>Border<input data-style="border" value="${esc(style.border || '')}" placeholder="None"></label>
-      </div>
-      <div class="deck-pick">
-        <button type="button" class="btn mini${target.mode !== 'fixed' ? ' on' : ''}" data-target="follow">Follows selection</button>
-        <button type="button" class="btn mini${target.mode === 'fixed' ? ' on' : ''}" data-target="fixed">Fixed instance</button>
-      </div>
-      ${target.mode === 'fixed' ? `<div class="bl-fields"><label>System<input data-target-system value="${esc(target.system || '')}" placeholder="atem"></label><label>Instance<input data-target-instance value="${esc(target.instance || '')}" placeholder="atem-1"></label></div>` : ''}
-      <h3>Actions</h3>
-      ${unbound.length ? `<p class="note">Not an OS catalog id yet: ${esc([...new Set(unbound)].join(', '))}. The press is stored. It is not sent until that id has a route.</p>` : ''}
-      ${events}
-      <h3>Feedbacks</h3>
-      <button type="button" class="btn mini" id="blAddFb">Add feedback</button>
-      ${feedbacks}
-      <p class="note small">A hold does not also fire the short press. A press is not proof the device did it.</p>`;
+      <details class="bl-more">
+        <summary>More</summary>
+        <div class="bl-fields">
+          <label>Appearance<select data-field="theme"><option value="dark"${button.theme !== 'light' ? ' selected' : ''}>Dark</option><option value="light"${button.theme === 'light' ? ' selected' : ''}>Light</option></select></label>
+          <label>Title<input data-field="title" value="${esc(button.title || '')}" autocomplete="off"></label>
+          <label>Caption<input data-field="caption" value="${esc(button.caption || '')}" autocomplete="off"></label>
+          <label>Top bar<select data-bar="${esc(barMode)}">
+            <option value="job"${barMode === 'job' ? ' selected' : ''}>Match the job</option>
+            <option value="none"${barMode === 'none' ? ' selected' : ''}>No bar</option>
+            <option value="custom"${barMode === 'custom' ? ' selected' : ''}>Custom</option>
+          </select></label>
+          <label>Bar color<input data-style="bar" value="${esc(barMode === 'custom' ? style.bar : '')}" placeholder="#E0B030" ${barMode === 'custom' ? '' : 'disabled'}></label>
+          <label>Border<input data-style="border" value="${esc(style.border || '')}" placeholder="None"></label>
+        </div>
+        <p class="note small">Preview as if</p>
+        <div class="deck-pick">${flagBtns}</div>
+        <p class="note small">Sample text such as $(atem:name) reads as Constellation. These preview states are not saved.</p>
+        ${unbound.length ? `<p class="note">Stored, and not sent yet: ${esc([...new Set(unbound)].join(', '))}.</p>` : ''}
+        <h3>Also on press, hold, or turn</h3>
+        ${events}
+        <h3>When the look should change</h3>
+        <button type="button" class="btn mini" id="blAddFb">Add a condition</button>
+        ${feedbacks}
+        <p class="note small">A hold does not also fire the short press.</p>
+      </details>`;
+  }
+
+  function feedbackRow(f, i) {
+    const known = catalog.flags || [];
+    const extra = f.when && !known.includes(f.when) ? `<option value="${esc(f.when)}" selected>${esc(f.when)}</option>` : '';
+    const opts = [`<option value=""${!f.when ? ' selected' : ''}>Choose</option>`].concat(known.map((flag) => `<option value="${esc(flag)}"${f.when === flag ? ' selected' : ''}>${esc(FLAG_LABEL[flag] || flag)}</option>`)).join('') + extra;
+    return `<div class="bl-row" data-fb="${i}"><select data-fb-when="${i}" aria-label="When">${opts}</select><input data-fb-bg="${i}" value="${esc((f.style && f.style.bgcolor) || '')}" placeholder="Key color" aria-label="Key color"><input data-fb-ink="${i}" value="${esc((f.style && f.style.color) || '')}" placeholder="Text color" aria-label="Text color"><button type="button" class="btn mini" data-fb-del="${i}">Remove</button></div>`;
   }
 
   function eventHtml(button, ev) {
     const list = (button.actions && button.actions[ev]) || [];
     const rows = list.map((action, i) => `<div class="bl-row" data-act="${esc(ev)}:${i}">
-      <select data-act-id="${esc(ev)}:${i}" aria-label="Action">${optionHtml(action.action)}</select>
-      <select data-act-inst="${esc(ev)}:${i}" aria-label="Instance">
-        <option value=""${!action.instance ? ' selected' : ''}>Button target</option>
-        <option value="$(target)"${action.instance === '$(target)' ? ' selected' : ''}>Follows selection</option>
-        <option value="fixed"${action.instance && action.instance !== '$(target)' ? ' selected' : ''}>Fixed instance</option>
+      <select data-act-id="${esc(ev)}:${i}" aria-label="Action">${optionHtml(action.action, '')}</select>
+      <select data-act-inst="${esc(ev)}:${i}" aria-label="Which system">
+        <option value=""${!action.instance ? ' selected' : ''}>This button's system</option>
+        <option value="$(target)"${action.instance === '$(target)' ? ' selected' : ''}>Whichever is open</option>
+        <option value="fixed"${action.instance && action.instance !== '$(target)' ? ' selected' : ''}>A specific one</option>
       </select>
-      ${action.instance && action.instance !== '$(target)' ? `<input data-act-fixed="${esc(ev)}:${i}" value="${esc(action.instance)}" placeholder="instance id">` : ''}
+      ${action.instance && action.instance !== '$(target)' ? `<input data-act-fixed="${esc(ev)}:${i}" value="${esc(action.instance)}" placeholder="atem-1" aria-label="Which one">` : ''}
       <button type="button" class="btn mini" data-act-del="${esc(ev)}:${i}">Remove</button>
     </div>`).join('');
     const hold = ev === 'hold' ? '<p class="note small">Hold does not also fire Press.</p>' : '';
     return `<section><h4>${esc(EVENT_LABEL[ev] || ev)}</h4>${rows}<button type="button" class="btn mini" data-act-add="${esc(ev)}">Add</button>${hold}</section>`;
-  }
-
-  async function commit(next, id) {
-    buttons = next;
-    if (id) selected = id;
-    confirmDelete = false;
-    paint();
   }
 
   async function create(template) {
@@ -190,6 +288,7 @@
     buttons = buttons.concat(made);
     selected = made.id;
     confirmDelete = false;
+    actionQuery = '';
     paint();
     toast(`${made.name} saved`);
   }
@@ -213,9 +312,30 @@
     else { paintList(); refreshPreview(); }
   }
 
+  function applyPrimary(button, actionId) {
+    const evName = primaryEvent(button);
+    const actions = JSON.parse(JSON.stringify(button.actions || {}));
+    const list = (actions[evName] || []).slice();
+    if (!actionId) {
+      if (list.length) list.shift();
+      actions[evName] = list;
+      return save({ actions }, true);
+    }
+    if (!list.length) list.push({ action: actionId });
+    else list[0] = { ...list[0], action: actionId };
+    actions[evName] = list;
+    const patch = { actions };
+    const nextRole = roleFor(actionId, button.role);
+    if (nextRole !== button.role && same(button.feedbacks, SEED[button.role] || [])) {
+      patch.role = nextRole;
+      patch.feedbacks = (SEED[nextRole] || []).map((f) => ({ when: f.when, style: { ...f.style } }));
+    }
+    return save(patch, true);
+  }
+
   root.addEventListener('click', (ev) => {
     const pick = ev.target.closest('[data-pick]');
-    if (pick) { selected = pick.dataset.pick; confirmDelete = false; paint(); return; }
+    if (pick) { selected = pick.dataset.pick; confirmDelete = false; actionQuery = ''; paint(); return; }
     const neu = ev.target.closest('[data-new]');
     if (neu) {
       const template = TEMPLATES.find((t) => t.name === neu.dataset.new);
@@ -225,7 +345,7 @@
     const flag = ev.target.closest('[data-flag]');
     if (flag) { flags = { ...flags, [flag.dataset.flag]: !flags[flag.dataset.flag] }; flag.classList.toggle('on', !!flags[flag.dataset.flag]); refreshPreview(); return; }
     if (ev.target.id === 'blDup') {
-      run(api('POST', `/api/buttons/${selected}/duplicate`).then((copy) => { buttons = buttons.concat(copy); selected = copy.id; paint(); toast(`${copy.name} saved`); }));
+      run(api('POST', `/api/buttons/${selected}/duplicate`).then((copy) => { buttons = buttons.concat(copy); selected = copy.id; actionQuery = ''; paint(); toast(`${copy.name} saved`); }));
       return;
     }
     if (ev.target.id === 'blDel') { confirmDelete = true; paint(); return; }
@@ -286,9 +406,9 @@
     const t = ev.target;
     const button = byId(selected);
     if (!button) return;
+    if (t.dataset.primary !== undefined) { run(applyPrimary(button, t.value)); return; }
     if (t.dataset.field) {
-      const structural = t.dataset.field === 'role' || t.dataset.field === 'element';
-      run(save({ [t.dataset.field]: t.value }, structural));
+      run(save({ [t.dataset.field]: t.value }, t.dataset.field === 'element'));
       return;
     }
     if (t.dataset.style) {
@@ -296,12 +416,16 @@
       const key = t.dataset.style;
       if (!t.value) delete style[key];
       else style[key] = t.value;
+      if (t.type === 'color' && t.parentElement) {
+        const hex = t.parentElement.querySelector('input:not([type=color])');
+        if (hex) hex.value = t.value;
+      }
       run(save({ style }, false));
       return;
     }
     if (t.dataset.bar !== undefined && t.tagName === 'SELECT') {
       const style = { ...(button.style || {}) };
-      if (t.value === 'role') delete style.bar;
+      if (t.value === 'job') delete style.bar;
       else if (t.value === 'none') style.bar = null;
       else style.bar = typeof style.bar === 'string' && style.bar ? style.bar : '#E0B030';
       run(save({ style }, true));
@@ -310,6 +434,12 @@
     if (t.dataset.targetSystem !== undefined || t.dataset.targetInstance !== undefined) {
       const cur = button.target || { mode: 'fixed', system: '', instance: '' };
       run(save({ target: { mode: 'fixed', system: t.dataset.targetSystem !== undefined ? t.value : cur.system, instance: t.dataset.targetInstance !== undefined ? t.value : cur.instance } }, false));
+      return;
+    }
+    if (t.dataset.fbWhen !== undefined) {
+      const index = Number(t.dataset.fbWhen);
+      const feedbacks = (button.feedbacks || []).map((f, i) => (i === index ? { when: t.value, style: { ...(f.style || {}) } } : f));
+      run(save({ feedbacks }, false));
       return;
     }
     const act = t.dataset.actId || t.dataset.actInst;
@@ -329,7 +459,14 @@
 
   root.addEventListener('input', (ev) => {
     const t = ev.target;
-    if (!t.dataset.fbWhen && !t.dataset.fbBg && !t.dataset.fbInk && !t.dataset.actFixed && !t.dataset.field) return;
+    if (t.dataset.actionSearch !== undefined) {
+      actionQuery = t.value;
+      const select = t.parentElement && t.parentElement.querySelector('[data-primary]');
+      const button = byId(selected);
+      if (select && button) select.innerHTML = optionHtml(primaryActionId(button), actionQuery);
+      return;
+    }
+    if (!t.dataset.fbBg && !t.dataset.fbInk && !t.dataset.actFixed && !t.dataset.field) return;
     const button = byId(selected);
     if (!button) return;
     if (t.dataset.field === 'text' || t.dataset.field === 'title' || t.dataset.field === 'caption' || t.dataset.field === 'name') {
@@ -345,11 +482,10 @@
       run(save({ actions }, false));
       return;
     }
-    const index = Number(t.dataset.fbWhen || t.dataset.fbBg || t.dataset.fbInk);
+    const index = Number(t.dataset.fbBg || t.dataset.fbInk);
     const feedbacks = (button.feedbacks || []).map((f, i) => (i === index ? { when: f.when, style: { ...(f.style || {}) } } : f));
     const row = feedbacks[index];
     if (!row) return;
-    if (t.dataset.fbWhen !== undefined) row.when = t.value;
     if (t.dataset.fbBg !== undefined) { if (t.value) row.style.bgcolor = t.value; else delete row.style.bgcolor; }
     if (t.dataset.fbInk !== undefined) { if (t.value) row.style.color = t.value; else delete row.style.color; }
     run(save({ feedbacks }));
@@ -360,7 +496,6 @@
     catalog = cat;
     buttons = lib.buttons || [];
     if (!selected || !byId(selected)) selected = buttons[0] ? buttons[0].id : '';
-    loaded = true;
     paint();
   }
 

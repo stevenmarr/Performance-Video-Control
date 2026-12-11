@@ -306,8 +306,7 @@
     const clock = $('#dashClock'); if (clock) clock.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     const desk = instances().filter((i) => i.armed);
     const sts = desk.map(statusOf).concat(M() ? M().instances().map((i) => M().statusOf(i)) : []);
-    const nTypes = Object.keys(SYS.systems).length + (M() ? M().systems().length : 0);
-    $('#dashSummary').innerHTML = `<b>${nTypes}</b> types · <b>${sts.length}</b> on the desk · <span class="ok">${sts.filter((x) => x.cls === 'ok').length} online</span> · <span class="off">${sts.filter((x) => x.cls === 'off' || x.cls === 'warn').length} offline / degraded</span>`;
+    $('#dashSummary').innerHTML = `<b>${sts.length}</b> on the desk · <span class="ok">${sts.filter((x) => x.cls === 'ok').length} online</span> · <span class="off">${sts.filter((x) => x.cls === 'off' || x.cls === 'warn').length} offline</span>`;
     const palRow = (s) => {
       const st = palStatus(s);
       return `<article class="sys-card avail ${st.n ? 'has' : 'idle'}" data-card="${s.key}" data-pal="${s.key}" draggable="true" title="Drag onto the desk. This stays here — it is a template, not a used-up device.">
@@ -372,7 +371,7 @@
     const rightHtml = desk.length || modDesk.length
       ? `<div class="sys-cards cards" data-desk="1">${deskCards}</div>`
       : '<div class="sys-cards cards" data-desk="1"><p class="note small">Nothing on the desk. Drag a system from the left, or ADD it. You can add the same type more than once.</p></div>';
-    const cards = `<div class="sys-cols">${block('AVAILABLE', 'Every system Control Center can control. ADD or drag one onto the desk; the number says how many are on it.', leftHtml)}${block('ON THE DESK', 'Each card is its own device: name, address, connection status, and its buttons, variables and feedbacks.', `<div class="sys-desk" data-desk="1">${rightHtml}</div>`)}</div>`;
+    const cards = `<div class="sys-cols">${block('AVAILABLE', 'ADD or drag onto the desk. The row stays.', leftHtml)}${block('ON THE DESK', 'Name, address, and connection.', `<div class="sys-desk" data-desk="1">${rightHtml}</div>`)}</div>`;
     // keep a focused connection form from being replaced while typing
     const typing = document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) && document.activeElement.closest && document.activeElement.closest('#sysCards');
     if (!typing) set($('#sysCards'), 'cards', cards);

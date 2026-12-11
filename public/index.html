@@ -193,10 +193,10 @@
   <!-- 0.6.0 SYSTEMS dashboard: one card per system, live status, connection, and the switch between them -->
   <section class="grid-wrap pane dash" id="pane-system" hidden>
     <div class="dash-head">
-      <div><div class="dash-title">SYSTEMS</div><div class="dash-sub">Left: every system type, and it stays there. Drag one onto the desk to add an instance — ATEM A, ATEM B, another PTZ — each with its own name and IP. Right-click an instance to rename, duplicate, disconnect, or delete. Cameras on a PTZ are added on PTZ → CAMERAS.</div></div>
+      <div><div class="dash-title">SYSTEMS</div><div class="dash-sub">Add a system on the left. Open it from the top row once it is on the desk.</div></div>
       <span class="spacer"></span>
       <div class="dash-tools"><div id="dashSummary" class="dash-summary"></div>
-        <input type="search" id="dashSearch" class="dash-search" placeholder="Filter systems… (name, group, status, address)" autocomplete="off"></div>
+        <input type="search" id="dashSearch" class="dash-search" placeholder="Search systems" autocomplete="off"></div>
       <div id="dashClock" class="dash-clock"></div>
     </div>
     <div class="dash-filters"><div id="dashGroups" class="seg-row dash-groups" role="group" aria-label="Show systems of"></div><span class="spacer"></span><div id="dashStatus" class="seg-row" role="group" aria-label="Show systems that are"></div></div>
@@ -548,15 +548,12 @@
       <button class="btn mini primary">ADD CAMERA</button></form>
   </section>
     <section class="grid-wrap pane" id="pane-surfaces" hidden>
-    <div class="scopes-head">
-      <div class="section-title">SURFACES <small>Page Builder · Button Designer · Devices · TourBox · Self-test. Edits go live.</small></div>
-    </div>
     <nav class="surfaces-sub" id="surfacesSub" role="tablist" aria-label="SURFACES sections">
-      <button type="button" class="subtab active" data-surfaces="pages" title="Lay out a page. Edits go to the deck immediately.">PAGES</button>
-      <button type="button" class="subtab" data-surfaces="buttons" title="Design a library button. Colour still means the job.">BUTTONS</button>
-      <button type="button" class="subtab" data-surfaces="devices" title="USB Stream Decks. Quit the Elgato app so this app can open the deck.">DEVICES</button>
+      <button type="button" class="subtab active" data-surfaces="pages" title="Lay out a Stream Deck + XL page.">PAGE</button>
+      <button type="button" class="subtab" data-surfaces="buttons" title="Label, color, and action.">BUTTON</button>
+      <button type="button" class="subtab" data-surfaces="devices" title="USB Stream Decks. Quit the Elgato app so this app can open the deck.">DECKS</button>
       <button type="button" class="subtab" data-surfaces="tourbox" title="TourBox NEO: enable it, Learn mode, and the event log.">TOURBOX</button>
-      <button type="button" class="subtab" data-surfaces="selftest" title="Check every deck page key and knob Companion can place. Nothing is pressed.">SELF-TEST</button>
+      <button type="button" class="subtab" data-surfaces="selftest" title="Check every Stream Deck + XL key and knob. Nothing is pressed.">CHECK</button>
     </nav>
     <div id="surfacesPages" class="surfaces-pane"></div>
     <div id="surfacesButtons" class="surfaces-pane" hidden></div>
@@ -614,8 +611,8 @@
     </div>
   </section>
 <section class="grid-wrap pane" id="pane-decks" hidden>
-    <div class="scopes-head">
-      <div class="section-title">CONTROL DEVICES <small>USB Stream Decks. Home picks one system. The keys fill that deck.</small></div>
+    <div class="board-head">
+      <div class="section-title">CONTROL DEVICES</div>
       <span class="spacer"></span>
       <button type="button" class="btn mini primary" id="btnDeckScan">Scan USB</button>
     </div>
@@ -623,15 +620,9 @@
     <div id="deckRoot" class="deck-layout"></div>
   </section>
   <section class="grid-wrap pane" id="pane-buttons" hidden>
-    <div class="scopes-head">
-      <div class="section-title">BUTTONS <small>Create a key, an encoder, or a touch segment. Placement is on PAGES.</small></div>
-    </div>
     <div id="buttonRoot"></div>
   </section>
   <section class="grid-wrap pane" id="pane-pages" hidden>
-    <div class="scopes-head">
-      <div class="section-title">PAGES <small>Lay out a surface, then push that page to an online Path C deck.</small></div>
-    </div>
     <div id="pagesRoot"></div>
   </section>
   <section class="grid-wrap pane" id="pane-companion" hidden>

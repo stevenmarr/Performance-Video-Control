@@ -18,13 +18,64 @@
   let previews = new Map();
   let armed = '';
   let held = null;
+  let slotQuery = '';
   let confirmDelete = false;
   let confirmPush = false;
   let notice = '';
 
   const surfaces = () => (view && view.surfaces) || {};
   const byButton = (id) => buttons.find((b) => b.id === id);
-  const ELEMENT = { button: 'Key', encoder: 'Encoder', 'touch-segment': 'Touch' };
+  const ELEMENT = { button: 'Key', encoder: 'Dial', 'touch-segment': 'Touch strip' };
+  const FIRST = ['Macros', 'Blackmagic ATEM', 'Analog Way Aquilon RS6', 'Barco Event Master', 'PixelHue', 'Panasonic PTZ', 'Blackmagic Videohub', 'Pixera', 'Millumin', 'Page'];
+  let catalog = { actions: [] };
+
+  function humanize(s) {
+    return String(s || '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[._-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+  }
+  function plainAction(action) {
+    const label = String((action && action.label) || '').trim();
+    if (!label || label === action.id) return humanize(String(action.id || '').split('.').pop());
+    if (label === label.toLowerCase()) return label.charAt(0).toUpperCase() + label.slice(1);
+    return label;
+  }
+  function groupOf(action) {
+    const id = String((action && action.id) || '');
+    if (/macro/i.test(id) || /macro/i.test(action && action.label)) return 'Macros';
+    if (action.group === 'Page' || id.startsWith('nav.')) return 'Page';
+    return action.group || 'Other';
+  }
+  function roleFor(id) {
+    const a = String(id || '');
+    if (a === 'atem.cut' || a === 'atem.auto') return 'hot';
+    if (a === 'atem.shift' || a.endsWith('.shift')) return 'shift';
+    if (a.startsWith('nav.')) return 'nav';
+    if (/macro/i.test(a)) return 'macro';
+    if (/memory|preset|recall/i.test(a)) return 'memory';
+    if (/preview|pvw/i.test(a)) return 'preview';
+    if (/program|pgm/i.test(a)) return 'program';
+    return 'toggle';
+  }
+  function optionHtml(selectedId, query) {
+    const q = String(query || '').trim().toLowerCase();
+    const groups = new Map();
+    for (const action of catalog.actions || []) {
+      const name = groupOf(action);
+      const hay = `${name} ${plainAction(action)} ${action.id}`.toLowerCase();
+      if (q && !hay.includes(q) && action.id !== selectedId) continue;
+      if (!groups.has(name)) groups.set(name, []);
+      groups.get(name).push(action);
+    }
+    const names = [...groups.keys()].sort((a, b) => {
+      const ia = FIRST.indexOf(a);
+      const ib = FIRST.indexOf(b);
+      if (ia < 0 && ib < 0) return a.localeCompare(b);
+      if (ia < 0) return 1;
+      if (ib < 0) return -1;
+      return ia - ib;
+    });
+    const empty = `<option value=""${!selectedId ? ' selected' : ''}>Choose an action</option>`;
+    return empty + names.map((name) => `<optgroup label="${esc(name)}">${groups.get(name).map((a) => `<option value="${esc(a.id)}"${a.id === selectedId ? ' selected' : ''}>${esc(plainAction(a))}</option>`).join('')}</optgroup>`).join('');
+  }
 
   function reported() {
     const plugin = ((view && view.devices) || []).filter((d) => d && d.id).map((d) => ({
@@ -99,8 +150,8 @@
     return `<div class="pages-group"><div class="section-title">${title}</div>${body}</div>`;
   }
 
-  function emptyArt(kind, label) {
-    return `<div class="pages-empty" data-slot="${kind}">${esc(label || 'empty')}</div>`;
+  function emptyArt(kind) {
+    return `<div class="pages-empty" data-slot="${kind}"></div>`;
   }
 
   function placedArt(slot, kind, label) {
@@ -120,7 +171,7 @@
       ? `deck-key big ${slot ? 'art' : 'empty'}${on ? ' on' : ''}`
       : `pages-hit${on ? ' on' : ''}`;
     const body = kind === 'key'
-      ? (slot ? (previews.get(slot.buttonId) || '…') : esc(label))
+      ? (slot ? (previews.get(slot.buttonId) || '') : '')
       : placedArt(slot, kind, label);
     const rowAttr = kind === 'key' ? ` data-row="${row}"` : '';
     return `<button type="button" class="${cls}" draggable="${slot ? 'true' : 'false'}" data-kind="${kind}" data-col="${col}"${rowAttr} title="${esc(title)}">${body}</button>`;
@@ -158,9 +209,80 @@
     return button ? button.name : 'Not set';
   }
 
+  function slotTitle(slot) {
+    if (!slot) return 'Stream Deck + XL';
+    if (slot.kind === 'key') return `Key · row ${slot.row + 1}, column ${slot.col + 1}`;
+    if (slot.kind === 'encoder') return `Dial · column ${slot.col + 1}`;
+    return `Touch strip · column ${slot.col + 1}`;
+  }
+
+  function wantElement(slot) {
+    if (!slot || slot.kind === 'key') return 'button';
+    if (slot.kind === 'encoder') return 'encoder';
+    return 'touch-segment';
+  }
+
+  function primaryId(button) {
+    if (!button) return '';
+    const ev = button.element === 'encoder' ? 'turn' : button.element === 'touch-segment' ? 'touch' : 'press';
+    const list = (button.actions && button.actions[ev]) || [];
+    return (list[0] && list[0].action) || '';
+  }
+
+  function savedButtons(slot) {
+    const want = wantElement(slot);
+    const list = buttons.filter((b) => b.element === want);
+    if (!list.length) return '';
+    return `<div class="section-title">Saved</div><div class="pages-lib">${list.map((b) => `<button type="button" class="btn mini${armed === b.id ? ' on' : ''}" draggable="true" data-lib="${esc(b.id)}">${esc(b.name)}</button>`).join('')}</div>`;
+  }
+
+  function inspectorHtml(page) {
+    if (!held) {
+      return `<aside class="slot-inspector" aria-label="Button">
+        <h3>Stream Deck + XL</h3>
+        <p class="hint">Click a key, the touch strip, or a dial. Then set its label, color, and what it does.</p>
+      </aside>`;
+    }
+    const occ = page && occupant(page, held);
+    const button = occ && byButton(occ.buttonId);
+    const title = slotTitle(held);
+    const pressNote = held.kind === 'encoder' ? '<p class="hint">Press Not set. Turn left and turn right use this same action.</p>' : '';
+    if (!page) {
+      return `<aside class="slot-inspector" aria-label="Button"><h3>${esc(title)}</h3><p class="hint">Name the page first. Page, then Create.</p>${pressNote}</aside>`;
+    }
+    if (!button) {
+      return `<aside class="slot-inspector" aria-label="Button">
+        <h3>${esc(title)}</h3>
+        <p class="hint">Empty. Choose a saved button, or make a new one.</p>
+        ${savedButtons(held) || '<p class="hint">No saved buttons for this control yet.</p>'}
+        <button type="button" class="btn" data-go-buttons>New button</button>
+        ${pressNote}
+      </aside>`;
+    }
+    const style = button.style || {};
+    const bg = /^#[0-9a-fA-F]{6}$/.test(style.bgcolor || '') ? style.bgcolor : '#22262c';
+    const ink = /^#[0-9a-fA-F]{6}$/.test(style.color || '') ? style.color : '#f4f7fb';
+    const actionId = primaryId(button);
+    return `<aside class="slot-inspector" aria-label="Button">
+      <h3>${esc(title)}</h3>
+      <p class="hint">${esc(button.name)}</p>
+      <label>Label<input data-slot-name value="${esc(button.name)}" autocomplete="off"></label>
+      <label>Text on the key<input data-slot-text value="${esc(button.text || '')}" autocomplete="off"></label>
+      <label>Key color<span class="color-line"><input type="color" data-slot-bg-pick value="${esc(bg)}" aria-label="Key color"><input data-slot-bg value="${esc(style.bgcolor || '')}" placeholder="Job color" aria-label="Key color hex"></span></label>
+      <label>Text color<span class="color-line"><input type="color" data-slot-ink-pick value="${esc(ink)}" aria-label="Text color"><input data-slot-ink value="${esc(style.color || '')}" placeholder="Job color" aria-label="Text color hex"></span></label>
+      <label class="bl-action">What it does
+        <input data-slot-search value="${esc(slotQuery)}" placeholder="Search cut, iris, macro, route…" autocomplete="off">
+        <select data-slot-action aria-label="What it does">${optionHtml(actionId, slotQuery)}</select>
+      </label>
+      ${savedButtons(held)}
+      <button type="button" class="btn" data-clear>Clear</button>
+      ${pressNote}
+    </aside>`;
+  }
+
   // Stream Deck + XL only. The picture is the hardware: 4×9 keys, the touch
-  // strip, then the six dials. The list selects the same slot. Page data stays
-  // {buttonId, row, col} for keys and {buttonId, col} for encoders and touch.
+  // strip, then the six dials. Clicking a slot opens the inspector. Page data
+  // stays {buttonId, row, col} for keys and {buttonId, col} for encoders and touch.
   // One encoder button is both turn directions. Press is not a separate binding.
   function plusxlConsole(surface, page) {
     const cols = surface.cols;
@@ -181,41 +303,17 @@
       touch.push(slotButton('touch', 0, c, page));
       dials.push(`<div class="xl-dial">${slotButton('encoder', 0, c, page)}</div>`);
     }
-    const keyList = [];
-    for (let r = 0; r < rows; r++) {
-      keyList.push(`<h4>Row ${r + 1}</h4>`);
-      for (let c = 0; c < cols; c++) {
-        const slot = page && (page.keys || []).find((s) => s.row === r && s.col === c);
-        const on = held && held.kind === 'key' && held.row === r && held.col === c;
-        keyList.push(`<div class="xl-row${on ? ' on' : ''}" role="option" tabindex="0" data-kind="key" data-row="${r}" data-col="${c}"><span class="xl-k">Key ${c + 1}</span><span class="xl-act">${esc(slotName(slot))}</span>${on ? '<button type="button" class="xl-x" data-clear aria-label="Clear">×</button>' : ''}</div>`);
-      }
-    }
-    const touchList = knobs.map((c) => {
-      const slot = page && (page.touch || []).find((s) => s.col === c);
-      const on = held && held.kind === 'touch' && held.col === c;
-      return `<div class="xl-row${on ? ' on' : ''}" role="option" tabindex="0" data-kind="touch" data-col="${c}"><span class="xl-k">Touch ${c + 1}</span><span class="xl-act">${esc(slotName(slot))}</span>${on ? '<button type="button" class="xl-x" data-clear aria-label="Clear">×</button>' : ''}</div>`;
-    }).join('');
-    const dialList = knobs.map((c, i) => {
-      const slot = page && (page.encoders || []).find((s) => s.col === c);
-      const name = slotName(slot);
-      const on = held && held.kind === 'encoder' && held.col === c;
-      return `<div class="xl-row${on ? ' on' : ''}" role="option" tabindex="0" data-kind="encoder" data-col="${c}"><span class="xl-k">Dial ${i + 1}</span><span class="xl-act">↺ ${esc(name)}</span><span class="xl-act">↻ ${esc(name)}</span><span class="xl-act">Press Not set</span>${on ? '<button type="button" class="xl-x" data-clear aria-label="Clear">×</button>' : ''}</div>`;
-    }).join('');
-    const pageName = page ? page.name : 'No page';
     return `<div class="xl-console" data-xl-console="plusxl">
       <div class="xl-picture" aria-label="Stream Deck + XL">
         <div class="xl-body">
           <div class="xl-keys">${keys.join('')}</div>
+          <p class="xl-cap">Touch strip</p>
           <div class="xl-touchbar"><div class="xl-touchline" aria-hidden="true"></div><div class="xl-touch">${touch.join('')}</div></div>
+          <p class="xl-cap">Dials</p>
           <div class="xl-dials">${dials.join('')}</div>
         </div>
       </div>
-      <div class="xl-list" aria-label="Stream Deck + XL page">
-        <h3>${esc(pageName)}</h3>
-        <section><h3>Keys</h3>${keyList.join('')}</section>
-        <section><h3>Touch strip</h3>${touchList}</section>
-        <section><h3>Dials</h3>${dialList}</section>
-      </div>
+      ${inspectorHtml(page)}
     </div>`;
   }
 
@@ -234,79 +332,83 @@
     const page = syncPage();
     const sid = surface && surface.id;
     const matching = sid ? pagesFor(sid) : [];
-    const typeButtons = ORDER.filter((id) => surfaces()[id]).map((id) => {
-      const on = pick.kind === 'type' && pick.id === id && (!device || (page && page.surface === id));
+    const typeButtons = ORDER.filter((id) => id !== 'plusxl' && surfaces()[id]).map((id) => {
+      const on = pick.kind === 'type' && pick.id === id;
       return `<button type="button" class="btn mini${on ? ' on' : ''}" data-type="${esc(id)}">${esc(SHORT[id] || surfaces()[id].label)}</button>`;
     }).join('');
-    const saved = pages.length
+    const chips = matching.length
+      ? matching.map((p) => `<button type="button" class="deck-page${p.id === (page && page.id) ? ' on' : ''}" data-saved="${esc(p.id)}"><b>${esc(p.name)}</b></button>`).join('')
+      : '';
+    const savedAll = pages.length
       ? pages.map((p) => `<button type="button" class="deck-page${p.id === (page && page.id) ? ' on' : ''}" data-saved="${esc(p.id)}"><span><b>${esc(p.name)}</b><small>${esc(SHORT[p.surface] || p.surface)}</small></span></button>`).join('')
       : '<p class="note small">None yet.</p>';
-    let heading = page ? page.name : 'No device connected';
-    let detail = 'Pick a surface type to lay out a page. This is not a connected deck.';
-    if (page && surface) {
-      detail = `${surface.label} · saved for this surface type, not one deck`;
-    } else if (device) {
-      heading = device.name;
-      detail = `${device.model || 'model unknown'} · ${sizeText(surface)} · ${device.online ? 'online' : 'offline'}`;
-      if (!surface) detail += ' · Pick a surface type to lay out a page. That does not connect this deck.';
-    } else if (surface) {
-      heading = surface.label;
-      detail = `${sizeText(surface)} · no device connected`;
-    }
-    const controls = surface ? `<div class="bl-fields">
-      <label>New page<input id="pageNew" placeholder="Show ATEM" autocomplete="off"></label>
-      <label class="bl-row" style="align-self:end"><button type="button" class="btn" data-create>Create</button></label>
-      ${page ? `<label>Name<input id="pageName" value="${esc(page.name)}" autocomplete="off"></label>
-        <label class="bl-row" style="align-self:end"><button type="button" class="btn" data-rename>Rename</button></label>
-        <label class="bl-row" style="align-self:end">${confirmDelete
-          ? `<button type="button" class="btn" data-do-delete>Delete page</button><button type="button" class="btn" data-cancel-delete>Cancel</button>`
-          : `<button type="button" class="btn" data-ask-delete>Delete</button>`}</label>
-        <label class="bl-row" style="align-self:end"><button type="button" class="btn" data-copy>Copy</button><button type="button" class="btn" data-move="-1" title="Move this page earlier">◀</button><button type="button" class="btn" data-move="1" title="Move this page later">▶</button></label>
-        <label class="bl-row" style="align-self:end"><a class="btn" data-companion-export href="/api/companion/pages/${esc(page.id)}/companionconfig" download title="Download this page as a Companion page export (.companionconfig). Import it in Companion and pick the Control Center module connection.">Companion export</a></label>` : ''}
-    </div>
-    <p class="note small">${page ? (matching.length === 1 ? 'This is the only saved page for this size.' : `${matching.length} saved pages for this size.`) : 'No named page on this surface yet. The grid below is empty.'}</p>` : '';
-    const library = surface ? `<div class="section-title">Library</div><div class="pages-lib">${buttons.length ? buttons.map((b) => `<button type="button" class="btn mini${armed === b.id ? ' on' : ''}" draggable="true" data-lib="${esc(b.id)}">${esc(b.name)} <small>${esc(ELEMENT[b.element] || b.element)}</small></button>`).join('') : '<p class="note small">No library buttons yet. Create them on Buttons.</p>'}</div>
-    <p class="note small">${armed ? `Placing ${esc(byButton(armed) ? byButton(armed).name : 'button')}. Click a matching slot, or drag it.` : held ? (surface && surface.id === 'plusxl' ? 'Selected on the + XL. Drag a filled key to move it, or clear this slot.' : 'Moving. Click another slot, or clear this one.') : 'Select a button, then a slot. Drag works the same way. Click a filled slot to move it.'}</p>
-    ${held ? '<button type="button" class="btn" data-clear>Clear slot</button>' : ''}` : '';
+    const heading = page ? page.name : (surface && surface.id === 'plusxl' ? 'Stream Deck + XL' : (surface ? surface.label : 'Stream Deck + XL'));
     const slots = page ? ((page.keys || []).length + (page.encoders || []).length + (page.touch || []).length) : 0;
     const canPush = !!(page && device && device.source === 'plugin');
     const warnText = device && device.warnings && device.warnings.length ? device.warnings.map((w) => w.message).join(' ') : '';
-    const push = !page ? '' : `<div class="bl-row">
-      ${canPush ? `<button type="button" class="btn" data-push>${confirmPush ? 'Push anyway' : 'Push'}</button>` : ''}
-      <span class="note small">${canPush
-        ? (device.online ? `Push “${esc(page.name)}” to ${esc(device.name)}. A surface type is not a deck.` : `${esc(device.name)} is offline. Push will be refused.`)
-        : 'Select an online Path C deck to push. A surface type is not a connected deck.'}</span>
-    </div>
-    ${warnText ? `<p class="note small">${esc(warnText)}</p>` : ''}
-    ${canPush && !slots ? '<p class="note small">This page has no buttons. Push will be refused.</p>' : ''}`;
-    const board = surface ? (surface.id === 'plusxl'
-      ? `<div class="pages-board">${plusxlConsole(surface, page)}</div>
-      <p class="note small">Stream Deck + XL only. 36 keys, then the touch strip, then 6 dials. The list selects the same key or dial. A dial shows its button on turn left and turn right. Press is not stored on the page. Other deck models keep the plain grid. Page data is unchanged.</p>`
-      : `<div class="pages-board">${boardHtml(surface, page)}</div>
-      <p class="note small">Built-in pages already on a deck stay on that stack. Row 1 is the top. On + XL, row 4 column 9 is the bottom-right key. Push sends this page.</p>`) : '';
-    root.innerHTML = `<div class="pages-layout">
-      <aside>
+    const pushLabel = confirmPush ? 'Push anyway' : 'Push to deck';
+    const pagePanel = `<details class="page-more"${confirmDelete ? ' open' : ''}>
+      <summary>Page</summary>
+      <div class="page-panel">
+        <label>New page<input id="pageNew" placeholder="Show ATEM" autocomplete="off"></label>
+        <button type="button" class="btn" data-create>Create</button>
+        ${page ? `<label>Name<input id="pageName" value="${esc(page.name)}" autocomplete="off"></label>
+          <div class="bl-row">
+            <button type="button" class="btn" data-rename>Rename</button>
+            <button type="button" class="btn" data-copy>Copy</button>
+            <button type="button" class="btn" data-move="-1" title="Move this page earlier">◀</button>
+            <button type="button" class="btn" data-move="1" title="Move this page later">▶</button>
+          </div>
+          <div class="bl-row">${confirmDelete
+            ? `<button type="button" class="btn danger" data-do-delete>Delete page</button><button type="button" class="btn" data-cancel-delete>Cancel</button>`
+            : `<button type="button" class="btn" data-ask-delete>Delete</button>`}</div>
+          <a class="btn" data-companion-export href="/api/companion/pages/${esc(page.id)}/companionconfig" download>Companion export</a>` : ''}
+        <div class="section-title">All pages</div>
+        ${savedAll}
+      </div>
+    </details>`;
+    const deckPanel = `<details class="page-more">
+      <summary>Deck</summary>
+      <div class="page-panel">
+        <button type="button" class="btn mini${surface && surface.id === 'plusxl' ? ' on' : ''}" data-type="plusxl">Stream Deck + XL</button>
         ${group('Plugin', all.plugin)}
         ${group('USB', all.usb)}
         ${group('Known, offline', all.known)}
-        <div class="pages-group">
-          <div class="section-title">Surface type</div>
+        <details>
+          <summary>Other sizes</summary>
           <div class="surface-type">${typeButtons}</div>
-        </div>
-        <div class="pages-group">
-          <div class="section-title">Saved pages</div>
-          ${saved}
-        </div>
-      </aside>
-      <div>
-        <div class="bl-head"><h2>${esc(heading)}</h2></div>
-        <p class="note small">${esc(detail)}</p>
-        ${controls}
-        ${library}
-        ${push}
-        ${notice ? `<p class="note small" role="status">${esc(notice)}</p>` : ''}
-        ${board}
+          <p class="note small">Other deck models keep the plain grid.</p>
+        </details>
       </div>
+    </details>`;
+    const push = canPush
+      ? `<button type="button" class="btn primary" data-push>${pushLabel}</button>`
+      : '';
+    const library = surface && surface.id !== 'plusxl'
+      ? `<div class="pages-lib">${buttons.length ? buttons.map((b) => `<button type="button" class="btn mini${armed === b.id ? ' on' : ''}" draggable="true" data-lib="${esc(b.id)}">${esc(b.name)}</button>`).join('') : '<p class="note small">No saved buttons yet. Make one on Button.</p>'}</div>`
+      : '';
+    const board = surface ? (surface.id === 'plusxl'
+      ? `<div class="pages-board">${plusxlConsole(surface, page)}</div>`
+      : `<div class="pages-board">${boardHtml(surface, page)}</div>
+      <p class="note small">Other deck models keep the plain grid.</p>`) : '';
+    const status = [
+      notice,
+      warnText,
+      canPush && !slots ? 'This page has no buttons yet.' : '',
+      armed ? `Placing ${byButton(armed) ? byButton(armed).name : 'button'}. Click a matching control.` : '',
+    ].filter(Boolean).map((line) => `<p class="note small" role="status">${esc(line)}</p>`).join('');
+    const sizeLabel = surface && surface.id === 'plusxl' ? 'Stream Deck + XL' : (surface ? surface.label : 'Stream Deck + XL');
+    root.innerHTML = `<div class="page-studio">
+      <div class="page-toolbar">
+        <span class="page-size">${esc(chips ? sizeLabel : heading)}</span>
+        <div class="page-pages">${chips}</div>
+        ${push}
+        ${pagePanel}
+        ${deckPanel}
+      </div>
+      ${status}
+      ${library}
+      ${board}
     </div>`;
   }
 
@@ -386,13 +488,14 @@
     return `touch column ${slot.col + 1}`;
   }
 
-  async function saveSlots(page, slots, message) {
+  async function saveSlots(page, slots, message, keep) {
     const saved = await api('PUT', `/api/surface-pages/${page.id}`, slots);
     const i = pages.findIndex((p) => p.id === saved.id);
     if (i >= 0) pages[i] = saved;
     notice = message;
     armed = '';
-    held = null;
+    held = keep || null;
+    slotQuery = '';
     await fillPreviews();
     paint();
   }
@@ -407,18 +510,39 @@
     if (from) dropSlot(slots, from);
     putSlot(slots, slot, button.id);
     const verb = from ? 'Moved' : 'Placed';
-    await saveSlots(page, slots, `${verb} ${button.name} on ${slotLabel(slot)}.`);
+    await saveSlots(page, slots, `${verb} ${button.name} on ${slotLabel(slot)}.`, slot);
+  }
+
+  async function patchButton(button, patch, repaint) {
+    const saved = await api('PUT', `/api/buttons/${button.id}`, { ...button, ...patch });
+    buttons = buttons.map((b) => (b.id === saved.id ? saved : b));
+    previews.delete(saved.id);
+    if (repaint) { await fillPreviews(); paint(); return; }
+    try {
+      const drawn = await api('POST', '/api/buttons/preview', { button: saved });
+      previews.set(saved.id, (drawn && drawn.svg) || '');
+      const on = root.querySelector('.xl-console [data-kind].on');
+      if (on && drawn && drawn.svg) on.innerHTML = drawn.svg;
+    } catch { /* the key keeps its last picture while typing */ }
+  }
+
+  function heldButton() {
+    const page = syncPage();
+    const occ = page && held && occupant(page, held);
+    return occ ? byButton(occ.buttonId) : null;
   }
 
   async function load() {
-    const [decks, pageView, lib] = await Promise.all([
+    const [decks, pageView, lib, cat] = await Promise.all([
       api('GET', '/api/decks'),
       api('GET', '/api/surface-pages'),
       api('GET', '/api/buttons'),
+      api('GET', '/api/buttons/catalog'),
     ]);
     view = decks;
     pages = (pageView && pageView.pages) || [];
     buttons = (lib && lib.buttons) || [];
+    catalog = cat || { actions: [] };
     const all = reported();
     const live = [...all.plugin, ...all.usb];
     if (!chosen && live[0]) pick = { kind: 'device', id: live[0].id };
@@ -485,10 +609,16 @@
       run(fillPreviews().then(paint));
       return;
     }
+    if (ev.target.closest('[data-go-buttons]')) {
+      const tab = document.querySelector('.subtab[data-surfaces=buttons]');
+      if (tab) tab.click();
+      return;
+    }
     const libBtn = ev.target.closest('[data-lib]');
     if (libBtn) {
-      held = null;
-      armed = armed === libBtn.dataset.lib ? '' : libBtn.dataset.lib;
+      const id = libBtn.dataset.lib;
+      if (held) { run(place(id, held, null)); return; }
+      armed = armed === id ? '' : id;
       paint();
       return;
     }
@@ -591,8 +721,9 @@
     if (ev.target.closest('[data-clear]')) {
       const page = syncPage();
       if (!page || !held) return;
+      const stay = held;
       const slots = dropSlot(slotsOf(page), held);
-      run(saveSlots(page, slots, 'Slot cleared.'));
+      run(saveSlots(page, slots, 'Cleared.', stay));
       return;
     }
     const hit = ev.target.closest('[data-kind]');
@@ -603,8 +734,8 @@
     const plusxl = surfaceOf() && surfaceOf().id === 'plusxl';
     if (plusxl) {
       if (armed) { run(place(armed, slot, null)); return; }
-      if (held && sameSlot(held, slot)) { held = null; paint(); return; }
       held = slot;
+      slotQuery = '';
       paint();
       return;
     }
@@ -643,8 +774,66 @@
     held = order[i];
     ev.preventDefault();
     paint();
-    const on = root.querySelector('.xl-row.on');
-    if (on) on.focus();
+    const on = root.querySelector('.xl-console .on');
+    if (on && on.focus) on.focus();
+  });
+
+  root.addEventListener('change', (ev) => {
+    const t = ev.target;
+    if (t.dataset.slotAction !== undefined) {
+      const button = heldButton();
+      if (!button) return;
+      const evName = button.element === 'encoder' ? 'turn' : button.element === 'touch-segment' ? 'touch' : 'press';
+      const actions = JSON.parse(JSON.stringify(button.actions || {}));
+      const list = (actions[evName] || []).slice();
+      if (!t.value) { if (list.length) list.shift(); }
+      else if (!list.length) list.push({ action: t.value });
+      else list[0] = { ...list[0], action: t.value };
+      actions[evName] = list;
+      const patch = { actions };
+      if (t.value) patch.role = roleFor(t.value);
+      notice = '';
+      run(patchButton(button, patch, true));
+      return;
+    }
+    if (t.dataset.slotBgPick !== undefined || t.dataset.slotInkPick !== undefined) {
+      const button = heldButton();
+      if (!button) return;
+      const style = { ...(button.style || {}) };
+      const key = t.dataset.slotBgPick !== undefined ? 'bgcolor' : 'color';
+      style[key] = t.value;
+      const hex = t.parentElement && t.parentElement.querySelector('input:not([type=color])');
+      if (hex) hex.value = t.value;
+      run(patchButton(button, { style }, false));
+    }
+  });
+
+  root.addEventListener('input', (ev) => {
+    const t = ev.target;
+    if (t.dataset.slotSearch !== undefined) {
+      slotQuery = t.value;
+      const select = t.parentElement && t.parentElement.querySelector('select');
+      const button = heldButton();
+      if (select) select.innerHTML = optionHtml(button ? primaryId(button) : '', slotQuery);
+      return;
+    }
+    const naming = t.dataset.slotName !== undefined;
+    const texting = t.dataset.slotText !== undefined;
+    const coloring = t.dataset.slotBg !== undefined || t.dataset.slotInk !== undefined;
+    if (!naming && !texting && !coloring) return;
+    const button = heldButton();
+    if (!button) return;
+    if (naming) {
+      if (!t.value.trim()) return;
+      run(patchButton(button, { name: t.value }, false));
+      return;
+    }
+    if (texting) { run(patchButton(button, { text: t.value }, false)); return; }
+    const style = { ...(button.style || {}) };
+    const key = t.dataset.slotBg !== undefined ? 'bgcolor' : 'color';
+    if (t.value) style[key] = t.value;
+    else delete style[key];
+    run(patchButton(button, { style }, false));
   });
 
   root.addEventListener('dragstart', (ev) => {
